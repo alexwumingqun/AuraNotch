@@ -4,8 +4,8 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-VERSION="${AURA_VERSION:-1.0.1}"
-BUILD_NUMBER="${AURA_BUILD_NUMBER:-2}"
+VERSION="${AURA_VERSION:-1.1.0}"
+BUILD_NUMBER="${AURA_BUILD_NUMBER:-3}"
 
 echo "🔨 Building AuraNotch executable..."
 swift build --disable-sandbox -c release
@@ -75,6 +75,17 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>AuraNotch 需要获取当前播放的音乐信息与歌词以在灵动刘海岛内实时呈现。</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>AuraNotch 需要读取 Apple Music / Spotify 播放状态与执行系统快捷指令。</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.auranotch.notchisland.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>auranotch</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 EOF

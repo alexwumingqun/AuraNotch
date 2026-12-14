@@ -55,7 +55,6 @@ public final class AuraNotchStore: ObservableObject {
     // MARK: - Music & Lyrics State
     @Published public var nowPlaying: NowPlayingTrack
     @Published public var currentSoundscapePreset: AmbientSoundscapePreset = .midnightRain
-    @Published public var audioSpectrumBars: [Double] = [0.25, 0.55, 0.40, 0.75, 0.35, 0.60, 0.30, 0.50]
     @Published public var musicVolume: Float = 0.25 {
         didSet { musicService.setVolume(musicVolume) }
     }
@@ -89,13 +88,13 @@ public final class AuraNotchStore: ObservableObject {
     @Published public var weather: WeatherSnapshot = WeatherSnapshot()
     @Published public var systemStatus: SystemStatusSnapshot = SystemStatusSnapshot()
 
-    // MARK: - Live Island Notifications State
+    // MARK: - Live Island Notifications & Developer Live Activity State
     @Published public var activeLiveNotification: LiveNotificationPayload? = nil
+    @Published public var activeLiveTask: LiveTaskActivity? = nil
     @Published public var notificationHistory: [LiveNotificationPayload] = []
 
-    // MARK: - Pet Walking State
-    @Published public var petHorizontalOffset: Double = -48.0
-    @Published public var petMovingRight: Bool = true
+    /// Isolated high-frequency motion state (spectrum bars & pet walking) to avoid invalidating the main store every 180ms.
+    public let motion = NotchMotionState()
 
     // MARK: - Services
     private let musicService = MusicNowPlayingService()
@@ -106,6 +105,7 @@ public final class AuraNotchStore: ObservableObject {
     private var mainTickerTimer: Timer?
     private var subSecondVisualizerTimer: Timer?
     private var notificationDismissWorkItem: DispatchWorkItem?
+    private var liveTaskDismissWorkItem: DispatchWorkItem?
     private var debouncedSaveWorkItem: DispatchWorkItem?
     private var workspaceObserver: NSObjectProtocol?
     private let storageFileURL: URL
@@ -922,6 +922,86 @@ public final class AuraNotchStore: ObservableObject {
         activeLiveNotification = nil
     }
 
+    // MARK: - Developer Live Activity Bridge (`auranotch://`)
+
+    public func updateLiveTask(_ task: LiveTaskActivity) {
+        liveTaskDismissWorkItem?.cancel()
+        activeLiveTask = task
+
+        if task.state != .running {
+            if settings.notificationSoundEnabled {
+                NSSound(named: NSSound.Name(task.state == .success ? "Glass" : "Basso"))?.play()
+            }
+            let work = DispatchWorkItem { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.activeLiveTask?.id == task.id else { return }
+                    self.activeLiveTask = nil
+                }
+            }
+            liveTaskDismissWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: work)
+        }
+    }
+
+    public func dismissLiveTask(id: String? = nil) {
+        if let id, activeLiveTask?.id != id { return }
+        liveTaskDismissWorkItem?.cancel()
+        activeLiveTask = nil
+    }
+
+    @discardableResult
+    public func handleURLCommand(_ url: URL) -> Bool {
+        guard let command = NotchURLCommandParser.parse(url) else { return false }
+
+        switch command {
+        case .notify(let title, let subtitle, let accentHex, let sfSymbol):
+            triggerLiveNotification(
+                LiveNotificationPayload(
+                    category: .systemStatus,
+                    title: title,
+                    subtitle: subtitle,
+                    sfSymbol: sfSymbol,
+                    accentHex: accentHex
+                )
+            )
+        case .progress(let task):
+            updateLiveTask(task)
+        case .clearProgress(let id):
+            dismissLiveTask(id: id)
+        case .pomodoro(let action, let minutes, let taskTitle):
+            if let minutes {
+                pomodoroConfig.focusMinutes = minutes
+            }
+            if let taskTitle, !taskTitle.isEmpty {
+                addTodo(title: taskTitle, categoryTag: "CLI", priority: .high)
+                linkedTodoId = todos.first?.id
+            }
+            switch action {
+            case .start:
+                resetPomodoro(to: .focus)
+                isPomodoroRunning = true
+                triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .pomodoroFocus,
+                        title: "🍅 番茄专注已启动",
+                        subtitle: "\(pomodoroConfig.focusMinutes) 分钟专注" + (taskTitle.map { " · \($0)" } ?? ""),
+                        sfSymbol: "flame.fill",
+                        accentHex: "#F97316"
+                    )
+                )
+            case .pause:
+                isPomodoroRunning = false
+            case .reset:
+                resetPomodoro(to: .focus)
+            }
+        case .ask(let prompt):
+            activeNotchTab = .aiChat
+            expandIsland()
+            sendAIMessage(prompt)
+        }
+        return true
+    }
+
     public func triggerSampleNotification(category: LiveNotificationPayload.NotificationCategory) {
         let payload: LiveNotificationPayload
         switch category {
@@ -1031,8 +1111,15 @@ public final class AuraNotchStore: ObservableObject {
     private func handleOneSecondTick() {
         tickCounter += 1
         tickPomodoroOneSecond()
-        musicService.tick(deltaSeconds: 1.0, preferredSource: settings.preferredMusicSource)
-        nowPlaying = musicService.track
+        musicService.tick(deltaSeconds: 1.0, preferredSource: settings.preferredMusicSource) { [weak self] updatedTrack in
+            guard let self else { return }
+            if self.nowPlaying != updatedTrack {
+                self.nowPlaying = updatedTrack
+            }
+        }
+        if nowPlaying != musicService.track {
+            nowPlaying = musicService.track
+        }
 
         if tickCounter % 3 == 0 {
             let newSys = systemMonitor.sampleCurrentStatus()
@@ -1072,26 +1159,11 @@ public final class AuraNotchStore: ObservableObject {
     }
 
     private func handleVisualizerAndPetTick() {
-        if nowPlaying.isPlaying {
-            audioSpectrumBars = (0..<8).map { _ in Double.random(in: 0.18...0.96) }
-        } else {
-            audioSpectrumBars = [0.18, 0.24, 0.16, 0.28, 0.20, 0.22, 0.15, 0.19]
-        }
-
-        if settings.notchPetStyle != .none {
-            let step = 2.4
-            if petMovingRight {
-                petHorizontalOffset += step
-                if petHorizontalOffset >= 52.0 {
-                    petMovingRight = false
-                }
-            } else {
-                petHorizontalOffset -= step
-                if petHorizontalOffset <= -52.0 {
-                    petMovingRight = true
-                }
-            }
-        }
+        motion.tickSpectrum(
+            isPlaying: nowPlaying.isPlaying,
+            realSynthBars: musicService.sampleLiveSpectrumBars()
+        )
+        motion.tickPet(enabled: settings.notchPetStyle != .none)
     }
 
     private func handleActivatedApplication(_ app: NSRunningApplication?) {

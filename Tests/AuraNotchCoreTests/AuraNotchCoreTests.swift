@@ -461,5 +461,67 @@ final class AuraNotchCoreTests: XCTestCase {
         XCTAssertTrue(reply.content.contains("Keychain"))
         XCTAssertTrue(reply.modelBadge.contains("未配置"))
     }
+
+    func testLiveActivityURLCommandParserAndStoreExecution() throws {
+        // 1. Parse progress command with percent clamping
+        let progressURL = try XCTUnwrap(URL(string: "auranotch://progress?id=codex&title=Codex%20Refactor&subtitle=Running%20tests&percent=65&state=running"))
+        let parsedProgress = try XCTUnwrap(NotchURLCommandParser.parse(progressURL))
+        guard case .progress(let task) = parsedProgress else {
+            return XCTFail("Expected .progress command")
+        }
+        XCTAssertEqual(task.id, "codex")
+        XCTAssertEqual(task.title, "Codex Refactor")
+        XCTAssertEqual(task.subtitle, "Running tests")
+        XCTAssertEqual(task.progress ?? -1, 0.65, accuracy: 0.001)
+        XCTAssertEqual(task.state, .running)
+
+        // 2. Reject wrong scheme or missing title
+        XCTAssertNil(NotchURLCommandParser.parse(try XCTUnwrap(URL(string: "https://example.com/notify?title=Hi"))))
+        XCTAssertNil(NotchURLCommandParser.parse(try XCTUnwrap(URL(string: "auranotch://notify?subtitle=NoTitle"))))
+
+        // 3. Execute URL commands directly against AuraNotchStore
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_url_test_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        XCTAssertTrue(store.handleURLCommand(progressURL))
+        XCTAssertEqual(store.activeLiveTask?.id, "codex")
+        XCTAssertEqual(store.activeLiveTask?.progress ?? -1, 0.65, accuracy: 0.001)
+
+        // Clear progress by id
+        let clearURL = try XCTUnwrap(URL(string: "auranotch://clear-progress?id=codex"))
+        XCTAssertTrue(store.handleURLCommand(clearURL))
+        XCTAssertNil(store.activeLiveTask)
+
+        // Start pomodoro with custom duration & task via URL
+        let pomoURL = try XCTUnwrap(URL(string: "auranotch://pomodoro?action=start&minutes=30&task=Review%20PR%204"))
+        XCTAssertTrue(store.handleURLCommand(pomoURL))
+        XCTAssertTrue(store.isPomodoroRunning)
+        XCTAssertEqual(store.pomodoroConfig.focusMinutes, 30)
+        XCTAssertEqual(store.todos.first?.title, "Review PR 4")
+    }
+
+    func testNotchMotionStateSmoothingAndIdleStability() {
+        let motion = NotchMotionState()
+        XCTAssertEqual(motion.audioSpectrumBars, NotchMotionState.idleSpectrumBars)
+
+        // Real synth bars blend smoothly into bounds
+        let realBars = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
+        motion.tickSpectrum(isPlaying: true, realSynthBars: realBars)
+        XCTAssertNotEqual(motion.audioSpectrumBars, NotchMotionState.idleSpectrumBars)
+        for v in motion.audioSpectrumBars {
+            XCTAssertTrue((0.14...0.98).contains(v))
+        }
+
+        // Stopping playback returns cleanly to idle bars
+        motion.tickSpectrum(isPlaying: false, realSynthBars: nil)
+        XCTAssertEqual(motion.audioSpectrumBars, NotchMotionState.idleSpectrumBars)
+
+        // Pet movement bounces cleanly between boundaries
+        motion.petHorizontalOffset = 51.0
+        motion.petMovingRight = true
+        motion.tickPet(enabled: true)
+        XCTAssertFalse(motion.petMovingRight)
+    }
 }
 

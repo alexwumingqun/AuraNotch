@@ -90,8 +90,25 @@
 - 支持批量图片压缩转换（JPEG / PNG / TIFF）与原生 `NSFileCoordinator` 沙盒 ZIP 归档。
 
 ### 6. 🤖 AI 灵动智脑胶囊 (`Option + 1`)
-- 悬浮胶囊随时唤出，支持 DeepSeek-V3/R1、Qwen、Claude 及自定义 OpenAI 兼容接口无缝切换；
-- 支持多模态图片拖拽分析与 AI Agent 待办建议一键审批上岛。
+- **真实多轮流式对话**：悬浮胶囊全局唤出，支持多轮上下文与 **SSE 实时流式输出**，支持 DeepSeek、Qwen、GLM、豆包或任意 OpenAI 兼容端点；
+- **真实多模态视觉分析**：拖入图片自动缩放压缩并以标准 Base64 `image_url` 发送给视觉大模型；
+- **模型驱动结构化 Agent 提案**：由模型自主输出结构化待办拆解、速记摘要或番茄专注提案，一键审批上岛；
+- **钥匙串安全存储**：API Key 仅加密存于 **macOS Keychain**，绝不落盘到明文 JSON。
+
+### 7. ⚡ 开发者与 AI Agent 实时灵动桥（`auranotch://` + `auranotch-cli`）
+AuraNotch 区别于通用刘海工具的独家特色——**零依赖可编程 Live Activity 协议**，专为开发者构建流水线与 **Codex CLI / Claude Code** 等 AI 编程代理打造：
+
+```bash
+# 一键包装任意编译、测试或 AI 代理命令，在刘海实时展示运行进度与成功/失败结果
+./Scripts/auranotch-cli run --title "Swift Test Suite" -- swift test --disable-sandbox
+
+# 向 MacBook 刘海推送 0~100% 或 LIVE 实时进度条
+./Scripts/auranotch-cli progress codex "Codex Agent Refactor" 65 "Updating unit tests..." running
+
+# 从终端 / Raycast / 快捷指令触发灵动通知或番茄专注
+./Scripts/auranotch-cli notify "发布完成" "v1.1.0 已上线 GitHub Releases" "#10B981" "checkmark.seal.fill"
+./Scripts/auranotch-cli pomodoro start 25 "Review PR #4"
+```
 
 ---
 

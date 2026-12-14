@@ -1,0 +1,127 @@
+#!/usr/bin/env zsh
+# AuraNotch Live Activity CLI — Zero-dependency terminal bridge for `auranotch://`
+# Stream build progress, test results, or Codex / AI agent tasks straight into your MacBook Notch.
+set -euo pipefail
+
+urlencode() {
+    python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
+}
+
+open_url() {
+    open -g "$1" 2>/dev/null || open "$1"
+}
+
+usage() {
+    cat << 'EOF'
+AuraNotch Live Activity CLI (auranotch://)
+
+Usage:
+  auranotch-cli notify <title> [subtitle] [accent_hex] [sf_symbol]
+  auranotch-cli progress <id> <title> <percent|auto> [subtitle] [running|success|failure]
+  auranotch-cli clear [id]
+  auranotch-cli pomodoro <start|pause|reset> [minutes] [task_title]
+  auranotch-cli ask <prompt>
+  auranotch-cli run [--title <name>] [--id <id>] -- <command...>
+
+Examples:
+  auranotch-cli notify "Build Passed" "18/18 Swift tests green" "#10B981" "checkmark.seal.fill"
+  auranotch-cli progress codex "Codex Agent Refactor" 65 "Running unit tests..." running
+  auranotch-cli run --title "Swift Test Suite" -- swift test --disable-sandbox
+  auranotch-cli pomodoro start 25 "Review PR #4"
+EOF
+}
+
+CMD="${1:-help}"
+shift || true
+
+case "$CMD" in
+    notify)
+        TITLE="${1:?Missing title}"
+        SUBTITLE="${2:-}"
+        ACCENT="${3:-#38BDF8}"
+        ICON="${4:-sparkles}"
+        open_url "auranotch://notify?title=$(urlencode "$TITLE")&subtitle=$(urlencode "$SUBTITLE")&accent=$(urlencode "$ACCENT")&icon=$(urlencode "$ICON")"
+        ;;
+
+    progress)
+        TASK_ID="${1:?Missing task id}"
+        TITLE="${2:?Missing title}"
+        PCT="${3:-auto}"
+        SUBTITLE="${4:-}"
+        STATE="${5:-running}"
+        URL="auranotch://progress?id=$(urlencode "$TASK_ID")&title=$(urlencode "$TITLE")&subtitle=$(urlencode "$SUBTITLE")&state=$(urlencode "$STATE")"
+        if [ "$PCT" != "auto" ]; then
+            URL="${URL}&percent=$(urlencode "$PCT")"
+        fi
+        open_url "$URL"
+        ;;
+
+    clear)
+        TASK_ID="${1:-}"
+        if [ -n "$TASK_ID" ]; then
+            open_url "auranotch://clear-progress?id=$(urlencode "$TASK_ID")"
+        else
+            open_url "auranotch://clear-progress"
+        fi
+        ;;
+
+    pomodoro)
+        ACTION="${1:-start}"
+        MINUTES="${2:-}"
+        TASK="${3:-}"
+        URL="auranotch://pomodoro?action=$(urlencode "$ACTION")"
+        [ -n "$MINUTES" ] && URL="${URL}&minutes=$(urlencode "$MINUTES")"
+        [ -n "$TASK" ] && URL="${URL}&task=$(urlencode "$TASK")"
+        open_url "$URL"
+        ;;
+
+    ask)
+        PROMPT="$*"
+        [ -z "$PROMPT" ] && { echo "Missing prompt" >&2; exit 1; }
+        open_url "auranotch://ask?prompt=$(urlencode "$PROMPT")"
+        ;;
+
+    run)
+        TITLE=""
+        TASK_ID="cli-$$"
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --title) TITLE="${2:?Missing --title value}"; shift 2 ;;
+                --id) TASK_ID="${2:?Missing --id value}"; shift 2 ;;
+                --) shift; break ;;
+                *) break ;;
+            esac
+        done
+        if [ $# -eq 0 ]; then
+            echo "Missing command to run after --" >&2
+            exit 1
+        fi
+        [ -z "$TITLE" ] && TITLE="$1"
+
+        START_TS=$(date +%s)
+        open_url "auranotch://progress?id=$(urlencode "$TASK_ID")&title=$(urlencode "$TITLE")&subtitle=$(urlencode "Running: $*")&state=running"
+
+        set +e
+        "$@"
+        EXIT_CODE=$?
+        set -e
+
+        ELAPSED=$(( $(date +%s) - START_TS ))
+        if [ $EXIT_CODE -eq 0 ]; then
+            open_url "auranotch://progress?id=$(urlencode "$TASK_ID")&title=$(urlencode "$TITLE")&subtitle=$(urlencode "Passed in ${ELAPSED}s")&percent=100&state=success"
+        else
+            open_url "auranotch://progress?id=$(urlencode "$TASK_ID")&title=$(urlencode "$TITLE")&subtitle=$(urlencode "Failed (exit ${EXIT_CODE}) after ${ELAPSED}s")&percent=100&state=failure"
+        fi
+        exit $EXIT_CODE
+        ;;
+
+    help|-h|--help)
+        usage
+        ;;
+
+    *)
+        echo "Unknown command: $CMD" >&2
+        usage
+        exit 1
+        ;;
+esac

@@ -28,15 +28,8 @@ public struct NotchMusicLyricsTabView: View {
                             .frame(width: 58, height: 58)
                             .shadow(color: accentColor.opacity(0.45), radius: 8)
 
-                        // Animated Spectrum Bars inside album art
-                        HStack(alignment: .bottom, spacing: 2.5) {
-                            ForEach(0..<6, id: \.self) { idx in
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(Color.white.opacity(0.92))
-                                    .frame(width: 3, height: max(6, store.audioSpectrumBars[idx] * 34))
-                                    .animation(.easeInOut(duration: 0.16), value: store.audioSpectrumBars[idx])
-                            }
-                        }
+                        // Animated Spectrum Bars inside album art (isolated high-frequency observer)
+                        NotchAlbumSpectrumBars(motion: store.motion)
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -240,6 +233,21 @@ public struct NotchMusicLyricsTabView: View {
                         .strokeBorder(accentColor.opacity(0.28), lineWidth: 1)
                 }
             )
+        }
+    }
+}
+
+private struct NotchAlbumSpectrumBars: View {
+    @ObservedObject var motion: NotchMotionState
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2.5) {
+            ForEach(0..<6, id: \.self) { idx in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.white.opacity(0.92))
+                    .frame(width: 3, height: max(6, motion.audioSpectrumBars[idx] * 34))
+                    .animation(.easeInOut(duration: 0.16), value: motion.audioSpectrumBars[idx])
+            }
         }
     }
 }

@@ -20,11 +20,15 @@ public struct NotchRootView: View {
         self.onOpenStudioWindow = onOpenStudioWindow
     }
 
+    private var hasLiveOverlay: Bool {
+        store.activeLiveNotification != nil || store.activeLiveTask != nil
+    }
+
     private var effectiveWidth: CGFloat {
         if store.isExpanded {
             return CGFloat(geometry.expandedWidth)
         }
-        if store.activeLiveNotification != nil {
+        if hasLiveOverlay {
             return CGFloat(min(geometry.expandedWidth, max(geometry.compactWidth + 140, 460)))
         }
         return CGFloat(geometry.compactWidth)
@@ -34,8 +38,8 @@ public struct NotchRootView: View {
         if store.isExpanded {
             return CGFloat(geometry.expandedHeight)
         }
-        if store.activeLiveNotification != nil {
-            return CGFloat(max(geometry.compactHeight + 48, 78))
+        if hasLiveOverlay {
+            return CGFloat(max(geometry.compactHeight + 52, 84))
         }
         return CGFloat(geometry.compactHeight)
     }
@@ -61,7 +65,12 @@ public struct NotchRootView: View {
                             .padding(.top, 2)
                             .padding(.bottom, 4)
 
-                        if let liveAlert = store.activeLiveNotification {
+                        if let liveTask = store.activeLiveTask {
+                            liveTaskActivityStrip(liveTask)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 6)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        } else if let liveAlert = store.activeLiveNotification {
                             liveNotificationStrip(liveAlert)
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 6)
@@ -73,6 +82,14 @@ public struct NotchRootView: View {
                             .padding(.bottom, 14)
                             .padding(.top, 4)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let liveTask = store.activeLiveTask {
+                        VStack(spacing: 4) {
+                            NotchCompactBarView(store: store, hardwareNotchWidth: geometry.hardwareNotchWidth)
+                                .frame(height: CGFloat(geometry.compactHeight))
+                            liveTaskActivityStrip(liveTask)
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, 8)
+                        }
                     } else if let liveAlert = store.activeLiveNotification {
                         VStack(spacing: 4) {
                             NotchCompactBarView(store: store, hardwareNotchWidth: geometry.hardwareNotchWidth)
@@ -111,6 +128,7 @@ public struct NotchRootView: View {
         .preferredColorScheme(.dark)
         .animation(.spring(response: 0.30, dampingFraction: 0.83), value: store.isExpanded)
         .animation(.spring(response: 0.30, dampingFraction: 0.83), value: store.activeLiveNotification)
+        .animation(.spring(response: 0.30, dampingFraction: 0.83), value: store.activeLiveTask)
         .animation(.easeInOut(duration: 0.18), value: store.activeNotchTab)
     }
 
@@ -165,10 +183,7 @@ public struct NotchRootView: View {
             // Right of Physical Camera Notch: Utility Controls
             HStack(spacing: 6) {
                 if store.settings.notchPetStyle != .none {
-                    Text(store.settings.notchPetStyle.emojiAvatar)
-                        .font(.system(size: 13))
-                        .scaleEffect(x: store.petMovingRight ? 1 : -1, y: 1)
-                        .help("灵动岛陪伴宠物：\(store.settings.notchPetStyle.title)")
+                    NotchMotionPetIcon(motion: store.motion, petStyle: store.settings.notchPetStyle)
                 }
 
                 Button {
@@ -298,6 +313,78 @@ public struct NotchRootView: View {
                         store.selectPreviousNotchTab()
                     }
                 }
+        )
+    }
+
+    // MARK: - Live Activity Progress Strip (`auranotch://progress`)
+    private func liveTaskActivityStrip(_ task: LiveTaskActivity) -> some View {
+        let accent = Color(hex: task.accentHex)
+        return HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(accent.opacity(0.24))
+                    .frame(width: 28, height: 28)
+                Image(systemName: task.sfSymbol)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(accent)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(task.title)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if !task.subtitle.isEmpty {
+                        Text(task.subtitle)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Text(task.progress.map { "\(Int(($0 * 100).rounded()))%" } ?? (task.state == .running ? "LIVE" : task.state.rawValue.uppercased()))
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(accent)
+                }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.12))
+                        let ratio = task.progress ?? (task.state == .running ? 0.62 : 1.0)
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [accent, accent.opacity(0.65)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(12, geo.size.width * CGFloat(ratio)))
+                            .animation(.easeInOut(duration: 0.25), value: ratio)
+                    }
+                }
+                .frame(height: 4)
+            }
+
+            Button {
+                store.dismissLiveTask()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(accent.opacity(0.16))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(accent.opacity(0.48), lineWidth: 1)
+                )
         )
     }
 
@@ -455,5 +542,17 @@ public struct NotchRootView: View {
             collapseWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds, execute: work)
         }
+    }
+}
+
+private struct NotchMotionPetIcon: View {
+    @ObservedObject var motion: NotchMotionState
+    let petStyle: NotchPetStyle
+
+    var body: some View {
+        Text(petStyle.emojiAvatar)
+            .font(.system(size: 13))
+            .scaleEffect(x: motion.petMovingRight ? 1 : -1, y: 1)
+            .help("灵动岛陪伴宠物：\(petStyle.title)")
     }
 }

@@ -74,8 +74,25 @@ English | [简体中文](README_CN.md)
 - Built-in batch image format conversion (`JPEG` / `PNG` / `TIFF`) and sandboxed `NSFileCoordinator` ZIP archiving.
 
 ### 6. Floating AI Intelligence Capsule (`Option + 1`)
-- Summon a global floating AI prompt from anywhere on macOS.
-- Switch between DeepSeek-V3/R1, Qwen, Claude, or any custom OpenAI-compatible API endpoint, with multimodal image attachments and one-click AI todo proposals.
+- Summon a global floating AI prompt from anywhere on macOS with **real multi-turn context** and **SSE streaming**.
+- **True Multimodal Vision**: Drag-and-drop images are resized, JPEG-compressed, and sent as standard base64 `image_url` payloads to OpenAI-compatible Vision endpoints (DeepSeek, Qwen, GLM, Doubao, OpenAI, or custom gateways).
+- **Model-Driven Agent Proposals**: When asked to plan tasks, capture notes, or start a sprint, the model emits structured `auranotch-action` proposals rendered as one-click approval cards.
+- **Keychain-Backed Security**: API keys are stored exclusively in **macOS Keychain** (`Security.framework`) and never written to JSON on disk.
+
+### 7. Developer & AI Agent Live Activity Bridge (`auranotch://` + `auranotch-cli`)
+What sets AuraNotch apart from consumer notch utilities is a **scriptable, zero-dependency Live Activity protocol** built for developers, build pipelines, and AI coding agents (such as **Codex CLI**, Claude Code, or Git hooks):
+
+```bash
+# Wrap any build, test suite, or AI agent command with live progress & pass/fail Notch banners
+./Scripts/auranotch-cli run --title "Swift Test Suite" -- swift test --disable-sandbox
+
+# Stream live task progress (0-100% or indeterminate LIVE) directly into the MacBook Notch
+./Scripts/auranotch-cli progress codex "Codex Agent Refactor" 65 "Updating unit tests..." running
+
+# Trigger a custom Notch notification or linked Focus sprint from terminal / Raycast / Shortcuts
+./Scripts/auranotch-cli notify "Deploy Complete" "v1.1.0 live on GitHub Releases" "#10B981" "checkmark.seal.fill"
+./Scripts/auranotch-cli pomodoro start 25 "Review PR #4"
+```
 
 ---
 
@@ -129,9 +146,9 @@ open build/AuraNotch.app
 
 AuraNotch separates pure domain logic from macOS UI so core behaviors are fast, deterministic, and unit-testable:
 
-- **`Sources/AuraNotchCore`**: Pure Swift models & services (`ScreenNotchGeometry`, `LRCParser`, `AuraNotchStore`, `FileShelfService`, `MusicNowPlayingService`, `AmbientAudioSynthesizer`, `WeatherService`, `AIAssistantService`).
-- **`Sources/AuraNotchApp`**: Native SwiftUI + AppKit views, non-activating `NSPanel` notch host, floating AI capsule, lyric danmaku overlay, and Studio Control Center.
-- **`Tests/AuraNotchCoreTests`**: Automated XCTest suite covering notch geometry, LRC parsing, calendar grids, file shelf conversion/archiving, hotkey matching, and persistence.
+- **`Sources/AuraNotchCore`**: Pure Swift models & services (`ScreenNotchGeometry`, `LRCParser`, `NotchURLCommandParser`, `NotchMotionState`, `KeychainSecretStore`, `AuraNotchStore`, `FileShelfService`, `MusicNowPlayingService` with off-main-thread async AppleScript, `AmbientAudioSynthesizer` with real-time RMS audio metering, `WeatherService`, `AIAssistantService` with Vision base64 + SSE streaming).
+- **`Sources/AuraNotchApp`**: Native SwiftUI + AppKit views, non-activating `NSPanel` notch host, Live Activity progress strip, floating AI capsule, lyric danmaku overlay, and Studio Control Center.
+- **`Tests/AuraNotchCoreTests`**: Automated XCTest suite (15 tests) covering Keychain redaction/migration, Vision & SSE AI parsing, `auranotch://` Live Activity commands, motion isolation, notch geometry, LRC expansion, calendar grids, file shelf conversion/archiving, hotkey matching, and persistence.
 
 ---
 
@@ -140,6 +157,8 @@ AuraNotch separates pure domain logic from macOS UI so core behaviors are fast, 
 - [x] Native macOS 14+ Notch Island with 5 visual materials & multi-monitor geometry
 - [x] GitHub Actions CI (`swift test` + `.app` bundle verification) & automated DMG/ZIP releases
 - [x] Multi-timestamp LRC lyric expansion (#1)
+- [x] macOS Keychain API key storage, real Vision base64 + SSE streaming AI & Direct/AppStore entitlements split (#3)
+- [x] Scriptable Developer & AI Agent Live Activity Bridge (`auranotch://` + `auranotch-cli`), isolated `NotchMotionState`, real RMS audio metering & off-main-thread AppleScript (#4)
 - [ ] Homebrew Cask distribution (`brew install --cask auranotch`)
 - [ ] Full English & Simplified Chinese in-app localization (`Localizable.xcstrings`)
 - [ ] Expanded media player integrations & plugin-friendly Cockpit widget API

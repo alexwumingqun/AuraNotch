@@ -116,7 +116,8 @@ public final class NotchWindowController {
 
     private func setupPanel() {
         let geom = currentScreenGeometry()
-        let initialRect = panelFrame(for: geom, expanded: store.isExpanded, hasAlert: store.activeLiveNotification != nil)
+        let hasLiveOverlay = store.activeLiveNotification != nil || store.activeLiveTask != nil
+        let initialRect = panelFrame(for: geom, expanded: store.isExpanded, hasAlert: hasLiveOverlay)
         let notchPanel = NotchIslandPanel(contentRect: initialRect)
         applyPanelBehaviorSettings(to: notchPanel)
 
@@ -127,7 +128,7 @@ public final class NotchWindowController {
         )
         let host = NotchPassThroughHostingView(rootView: rootView)
         host.frame = NSRect(origin: .zero, size: initialRect.size)
-        host.isCollapsedMode = !store.isExpanded && store.activeLiveNotification == nil
+        host.isCollapsedMode = !store.isExpanded && !hasLiveOverlay
         host.compactBarHeight = CGFloat(geom.compactHeight)
         host.showPullCord = store.settings.showPullCordAnimation
         notchPanel.contentView = host
@@ -147,15 +148,16 @@ public final class NotchWindowController {
     }
 
     private func bindStoreChanges() {
-        Publishers.CombineLatest3(
+        Publishers.CombineLatest4(
             store.$isExpanded,
             store.$activeLiveNotification,
+            store.$activeLiveTask,
             store.$settings
         )
-        .map { isExpanded, liveAlert, settings in
+        .map { isExpanded, liveAlert, liveTask, settings in
             PanelPlacementState(
                 isExpanded: isExpanded,
-                hasAlert: liveAlert != nil,
+                hasAlert: liveAlert != nil || liveTask != nil,
                 selectedScreenIndex: settings.selectedScreenIndex,
                 widthOffset: settings.widthOffset,
                 heightOffset: settings.heightOffset,
@@ -177,7 +179,8 @@ public final class NotchWindowController {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.updatePanelPlacement(isExpanded: self.store.isExpanded, hasAlert: self.store.activeLiveNotification != nil)
+                let hasOverlay = self.store.activeLiveNotification != nil || self.store.activeLiveTask != nil
+                self.updatePanelPlacement(isExpanded: self.store.isExpanded, hasAlert: hasOverlay)
             }
             .store(in: &cancellables)
     }
@@ -207,7 +210,7 @@ public final class NotchWindowController {
             // Wait until SwiftUI spring collapse finishes (0.28s) before shrinking NSPanel hitbox
             let work = DispatchWorkItem { [weak self] in
                 Task { @MainActor in
-                    guard let self, let panel = self.panel, !self.store.isExpanded, self.store.activeLiveNotification == nil else { return }
+                    guard let self, let panel = self.panel, !self.store.isExpanded, self.store.activeLiveNotification == nil, self.store.activeLiveTask == nil else { return }
                     let compactGeom = self.currentScreenGeometry()
                     let compactRect = self.panelFrame(for: compactGeom, expanded: false, hasAlert: false)
                     self.hostingView?.isCollapsedMode = true

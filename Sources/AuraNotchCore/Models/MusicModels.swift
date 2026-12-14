@@ -153,7 +153,7 @@ public struct NowPlayingTrack: Equatable, Codable, Sendable {
 }
 
 public struct LRCParser {
-    /// Parses standard `[mm:ss.xx]lyric text` strings into sorted `LyricLine` items.
+    /// Expands one or more leading timestamps per lyric and sorts by playback time.
     public static func parse(_ rawLRC: String) -> [LyricLine] {
         let lines = rawLRC.components(separatedBy: .newlines)
         var result: [LyricLine] = []
@@ -162,19 +162,25 @@ public struct LRCParser {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
 
-            if trimmed.hasPrefix("["), let closeIdx = trimmed.firstIndex(of: "]") {
-                let timeTag = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closeIdx])
-                let lyricText = String(trimmed[trimmed.index(after: closeIdx)...]).trimmingCharacters(in: .whitespaces)
-                let parts = timeTag.split(separator: ":")
-                if parts.count == 2,
-                   let mins = Double(parts[0]),
-                   let secs = Double(parts[1]) {
-                    let totalSecs = mins * 60.0 + secs
-                    if !lyricText.isEmpty {
-                        result.append(LyricLine(timeSeconds: totalSecs, text: lyricText))
-                    }
+            if trimmed.hasPrefix("["), trimmed.contains("]") {
+                var remaining = trimmed[...]
+                var timestamps: [Double] = []
+                while remaining.first == "[", let end = remaining.firstIndex(of: "]") {
+                    let parts = remaining[..<end].dropFirst().split(separator: ":", omittingEmptySubsequences: false)
+                    guard parts.count == 2,
+                          let minutes = Double(parts[0]),
+                          let seconds = Double(parts[1]) else { break }
+
+                    timestamps.append(minutes * 60 + seconds)
+                    remaining = remaining[remaining.index(after: end)...].drop(while: { $0.isWhitespace })
                 }
-                // Skip non-timestamp LRC metadata tags such as [ti:...], [ar:...], [al:...]
+
+                // Ignore metadata and empty cues, but preserve bracketed text after timestamps.
+                guard !timestamps.isEmpty, !remaining.isEmpty else { continue }
+                let text = String(remaining)
+                for timestamp in timestamps {
+                    result.append(LyricLine(timeSeconds: timestamp, text: text))
+                }
                 continue
             }
             // Fallback plain line spaced by 5s when user pastes untimed lyrics

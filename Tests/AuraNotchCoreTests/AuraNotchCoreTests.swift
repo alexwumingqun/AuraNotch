@@ -82,6 +82,18 @@ final class AuraNotchCoreTests: XCTestCase {
         XCTAssertEqual(weekCells.count, 7)
     }
 
+    func testLRCParserExpandsRepeatedLyricsInPlaybackOrder() {
+        let lines = LRCParser.parse("""
+        [ti:Song]
+        [00:10.50][01:02.00] [Chorus] Hello
+        [00:25]Verse
+        [01:03][01:04]
+        """)
+
+        XCTAssertEqual(lines.map(\.timeSeconds), [10.5, 25, 62])
+        XCTAssertEqual(lines.map(\.text), ["[Chorus] Hello", "Verse", "[Chorus] Hello"])
+    }
+
     func testLRCParserAndActiveNextLineResolution() {
         let rawLRC = """
         [00:00.00]First line of song

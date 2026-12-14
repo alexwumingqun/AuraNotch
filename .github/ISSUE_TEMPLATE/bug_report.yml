@@ -1,0 +1,63 @@
+name: Bug Report
+description: Report a crash, layout issue, or unexpected behavior in AuraNotch.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill in the details below so we can reproduce and fix it quickly.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Tell us what went wrong...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open AuraNotch on MacBook Pro 14"
+        2. Hover over the notch and switch to ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: macos
+    attributes:
+      label: macOS Version
+      options:
+        - macOS 15 (Sequoia)
+        - macOS 14 (Sonoma)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Mac Model & Display Setup
+      placeholder: "e.g. MacBook Pro 14\" M3 Pro + 4K External Display"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AuraNotch Version
+      placeholder: "e.g. v1.0.1 or commit hash"
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots / Logs
+      description: Optional screenshots, screen recordings, or console output.

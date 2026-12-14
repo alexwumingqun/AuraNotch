@@ -64,17 +64,21 @@ public struct NotchCockpitTabView: View {
         let rowHeight: CGFloat = monthCells.count > 35 ? 14.5 : 17.0
 
         return VStack(alignment: .leading, spacing: 5) {
-            HStack {
+            HStack(spacing: 4) {
                 Label(Self.formattedMonthHeader(Date()), systemImage: "calendar")
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
-                Spacer()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 2)
                 Button {
                     store.activeNotchTab = .todoPomodoro
                 } label: {
                     Text("月历打卡")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(Color(hex: "#10B981"))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(Color(hex: "#10B981").opacity(0.16)))

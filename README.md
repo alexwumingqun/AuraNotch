@@ -1,88 +1,162 @@
-# AuraNotch · 流光岛 🏝️
+<div align="center">
 
+# AuraNotch
+
+**Native macOS Notch Dynamic Island & Flow Productivity Workstation**
+
+[![CI](https://github.com/wushaonan/AuraNotch/actions/workflows/ci.yml/badge.svg)](https://github.com/wushaonan/AuraNotch/actions/workflows/ci.yml)
 [![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B-blue?logo=apple&style=flat-square)](https://apple.com/macos)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift&style=flat-square)](https://swift.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.0-orange?style=flat-square)](https://github.com/wushaonan/AuraNotch/releases)
+[![Release](https://img.shields.io/github/v/release/wushaonan/AuraNotch?style=flat-square&color=orange)](https://github.com/wushaonan/AuraNotch/releases)
 
-> **专为 MacBook 刘海屏与外接显示器打造的原生效率工作站**  
-> 结合「灵动岛交互 + 心流番茄钟 + 实时歌词同步 + 极速暂存箱 + AI 灵动智脑」，极致原生，丝滑灵动。
+English | [简体中文](README_CN.md)
 
----
+*Turn your MacBook physical notch (or external display menu bar) into an unobtrusive, zero-occlusion native SwiftUI + AppKit command center — uniting Flow Pomodoro, synced lyrics, quick notes, file staging, and a floating AI capsule.*
 
-## 📥 下载安装
+<br />
 
-可以直接从 [GitHub Releases](https://github.com/wushaonan/AuraNotch/releases/latest) 下载最新版本：
+<img src="docs/screenshots/01-notch-cockpit.png" alt="AuraNotch Expanded Cockpit" width="900" />
 
-- 💿 **[下载 AuraNotch-v1.0.0.dmg](https://github.com/wushaonan/AuraNotch/releases/latest/download/AuraNotch-v1.0.0.dmg)** (推荐)
-- 📦 **[下载 AuraNotch-v1.0.0-macOS.zip](https://github.com/wushaonan/AuraNotch/releases/latest/download/AuraNotch-v1.0.0-macOS.zip)**
-
-> 💡 **首次打开提示「无法打开 / 未知开发者」？**  
-> 因为本项目为开源免费发布，未加入每年 $99 的商业公证。遇到提示时：  
-> **方式一**：在访达「应用程序」中，**按住 Control 键（或右键）点击 AuraNotch 图标**，选择 **「打开」** 并在弹窗中点 **「仍然打开」** 即可。  
-> **方式二**：在终端运行：`xattr -cr /Applications/AuraNotch.app`
+</div>
 
 ---
 
-## ✨ 核心特性矩阵
+## Screenshots
 
-### 1. 🏝️ 物理刘海硬件级避让 & 双翼对称布局
-- **零遮挡设计**：针对 14" / 16" MacBook Pro 物理摄像头（约 188pt 硬件外框）建立绝对安全区，标签与操作栏完全位于硬件下方，双翼信息向外展开；
-- **多种流光材质**：纯黑 OLED 隐身、macOS 原生液态玻璃（Liquid Glass）、冰晶毛玻璃、流光呼吸霓虹与透明 HUD。
-
-### 2. 🍅 流光番茄钟 & 待办心流联动
-- **双向联动**：一键锁定待办事项并开启 25 分钟倒计时；
-- **视觉反馈**：锁定任务整行微光高亮，实时火焰倒计时徽标，状态自动流转为「进行中」；
-- **灵动通告**：启动与完成时毫秒级弹出灵动岛顶部通知横幅并播放提示音。
-
-### 3. 🎵 实时流光声域 & 歌词同步
-- **播放源支持**：无缝读取 Apple Music & Spotify 实时播放状态；
-- **LRCLIB 自动在线歌词**：自动检索逐句/逐字精准歌词，支持紧凑态刘海右翼滚动与桌面漂浮歌词弹幕；
-- **内置环境白噪音**：夜雨霓虹、星际脉动、深海潮汐、暖冬书馆 4 款高保真合成声场。
-
-### 4. 📋 灵感方舱 & 显式日期打卡日历
-- **日历心流打卡**：支持日/周/月三视图，显式标注公历公历日期与专注热力分布；
-- **临时灵感速记**：高对比度描边速记框，单点收纳调色盘，支持一键复制与大窗展开专注编辑。
-
-### 5. 📦 文件暂存箱 & 极速转换
-- 拖拽任意图片或文件至刘海快速暂存；
-- 支持批量图片压缩转换（JPEG / PNG / TIFF）与原生 `NSFileCoordinator` 沙盒 ZIP 归档。
-
-### 6. 🤖 AI 灵动智脑胶囊 (`Option + 1`)
-- 悬浮胶囊随时唤出，支持 DeepSeek-V3/R1、Qwen、Claude 等模型无缝切换；
-- 支持多模态图片拖拽分析与 AI Agent 待办建议一键审批上岛。
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/02-todo-pomodoro.png" alt="Flow Pomodoro & Todo Linkage" />
+      <p align="center"><b>Flow Pomodoro &amp; Todo Linkage</b><br />Lock a task to a focus session with live countdown &amp; status transitions</p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/03-music-lyrics.png" alt="Real-time Music & Synced Lyrics" />
+      <p align="center"><b>Real-Time Music &amp; Synced Lyrics</b><br />Apple Music / Spotify bridge, LRC sync, and 4 built-in ambient soundscapes</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/04-ai-capsule.png" alt="Floating AI Intelligence Capsule" />
+      <p align="center"><b>Floating AI Capsule (<code>Option + 1</code>)</b><br />Instant prompt overlay supporting DeepSeek, Qwen, Claude &amp; custom endpoints</p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/05-studio-console.png" alt="AuraNotch Studio Control Center" />
+      <p align="center"><b>AuraNotch Studio Control Center</b><br />Customize notch morphology, liquid glass materials, multi-monitor layout &amp; alerts</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## ⌨️ 全局快捷键
+## Key Features
 
-| 快捷键 | 功能说明 |
+### 1. Hardware-Aware Physical Notch Avoidance & Multi-Monitor Geometry
+- **Zero Camera Occlusion**: `ScreenNotchGeometry` calculates exact safe areas around the 14"/16" MacBook Pro camera housing (~188pt), placing wing indicators on both flanks and the tab dock cleanly beneath.
+- **External Display Native**: Automatically adapts to non-notch monitors with a floating capsule or minimal top strip that never pierces below the system menu bar.
+- **5 Surface Materials**: Pure Black OLED stealth, Liquid Glass, Ultra-Thin Blur, Aurora Glow, and Transparent HUD.
+
+### 2. Flow Pomodoro & Todo Workspace
+- **Task-Linked Focus**: Lock any todo item into a 25-minute focus sprint with glowing task highlight, flame countdown pill, and automatic status progression.
+- **Live Notch Banners**: Non-intrusive top-island banners notify you when focus sprints start, complete, or transition to breaks.
+
+### 3. Real-Time Audio & Synced LRC Lyrics
+- **Multi-Source Playback**: Seamless status reading for Apple Music, Spotify, and browser media.
+- **Multi-Timestamp LRC Parser**: Supports standard and repeated-chorus multi-timestamp LRC cues (e.g., `[00:10.50][01:02.00]`), compact right-wing lyric ticker, and optional desktop lyric danmaku.
+- **4 Synthesized Ambient Soundscapes**: Offline-ready *Midnight Rain*, *Cyber Focus 432Hz*, *Deep Ocean Waves*, and *Warm Vinyl Drone*.
+
+### 4. Cockpit Dashboard & Numbered Check-In Calendar
+- **Focus Heatmap Calendar**: Day / Week / Month views with explicit dates and daily focus intensity.
+- **Quick Scratchpad**: High-contrast note pad with 6 color themes and instant copy/edit.
+
+### 5. Drag-and-Drop File Shelf
+- Drop files or images onto the notch to stage them temporarily.
+- Built-in batch image format conversion (`JPEG` / `PNG` / `TIFF`) and sandboxed `NSFileCoordinator` ZIP archiving.
+
+### 6. Floating AI Intelligence Capsule (`Option + 1`)
+- Summon a global floating AI prompt from anywhere on macOS.
+- Switch between DeepSeek-V3/R1, Qwen, Claude, or any custom OpenAI-compatible API endpoint, with multimodal image attachments and one-click AI todo proposals.
+
+---
+
+## Global Shortcuts
+
+| Shortcut | Action |
 | :--- | :--- |
-| **`Option + ~`** | 一键展开 / 收起顶部刘海效率岛 |
-| **`Option + 1`** | 随时呼出 / 隐藏桌面 AI 悬浮搜索胶囊 |
-| **鼠标悬停刘海** | 丝滑展开效率岛（带防抖延迟） |
+| **`Option + ~`** | Expand or collapse the top Notch Island |
+| **`Option + 1`** | Toggle the floating AI Intelligence Capsule |
+| **Hover over Notch** | Smoothly expand the island (configurable debounce) |
 
 ---
 
-## 🛠️ 本地编译与运行
+## Download & Install
+
+Download the latest release from [GitHub Releases](https://github.com/wushaonan/AuraNotch/releases/latest):
+
+- **DMG Installer (Recommended)**: Open `AuraNotch-v*.dmg` and drag **AuraNotch** into **Applications**.
+- **ZIP Archive**: Unzip `AuraNotch-v*-macOS.zip` and move `AuraNotch.app` to **Applications**.
+- **Checksum Verification**: Every release includes `SHA256SUMS.txt`.
+
+> **First Launch Gatekeeper Note**
+> AuraNotch is free and open-source software and is not currently notarized via a paid Apple Developer subscription. If macOS displays *"cannot be opened because the developer cannot be verified"*:
+> 1. **Finder**: Right-click (or `Control`-click) `AuraNotch.app` in **Applications** → **Open** → **Open**.
+> 2. **Terminal**: Run `xattr -cr /Applications/AuraNotch.app`.
+
+---
+
+## Build from Source
+
+**Requirements**: macOS 14.0+ (Sonoma / Sequoia), Xcode 16+ / Swift 5.10+ (Swift 6 recommended).
 
 ```bash
-# 1. 克隆代码仓库
+# 1. Clone the repository
 git clone https://github.com/wushaonan/AuraNotch.git
 cd AuraNotch
 
-# 2. 运行自动化单元测试 (8 个全覆盖测试套件)
+# 2. Run the unit test suite (AuraNotchCoreTests)
 swift test --disable-sandbox
 
-# 3. 编译并打包原生 .app
+# 3. Build and package the native .app bundle
 ./Scripts/build_app.sh
 
-# 4. 启动应用
+# 4. Launch AuraNotch
 open build/AuraNotch.app
 ```
 
 ---
 
-## 📄 开源许可证
+## Architecture
 
-本项目基于 [MIT License](LICENSE) 开源。欢迎提交 Issue 与 Pull Request 共同改进！
+AuraNotch separates pure domain logic from macOS UI so core behaviors are fast, deterministic, and unit-testable:
+
+- **`Sources/AuraNotchCore`**: Pure Swift models & services (`ScreenNotchGeometry`, `LRCParser`, `AuraNotchStore`, `FileShelfService`, `MusicNowPlayingService`, `AmbientAudioSynthesizer`, `WeatherService`, `AIAssistantService`).
+- **`Sources/AuraNotchApp`**: Native SwiftUI + AppKit views, non-activating `NSPanel` notch host, floating AI capsule, lyric danmaku overlay, and Studio Control Center.
+- **`Tests/AuraNotchCoreTests`**: Automated XCTest suite covering notch geometry, LRC parsing, calendar grids, file shelf conversion/archiving, hotkey matching, and persistence.
+
+---
+
+## Roadmap
+
+- [x] Native macOS 14+ Notch Island with 5 visual materials & multi-monitor geometry
+- [x] GitHub Actions CI (`swift test` + `.app` bundle verification) & automated DMG/ZIP releases
+- [x] Multi-timestamp LRC lyric expansion (#1)
+- [ ] Homebrew Cask distribution (`brew install --cask auranotch`)
+- [ ] Full English & Simplified Chinese in-app localization (`Localizable.xcstrings`)
+- [ ] Expanded media player integrations & plugin-friendly Cockpit widget API
+
+---
+
+## Contributing & Community
+
+Contributions, bug reports, and feature ideas are warmly welcome!
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, commit style, and PR guidelines.
+- Join [GitHub Discussions](https://github.com/wushaonan/AuraNotch/discussions) for questions and ideas.
+- Review [SECURITY.md](SECURITY.md) to report security vulnerabilities privately.
+- See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+---
+
+## License
+
+AuraNotch is released under the [MIT License](LICENSE).

@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (macOS 15 / Swift 6)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Print Swift & Xcode versions
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Run unit tests
+        run: swift test --disable-sandbox
+
+      - name: Build release binary & .app bundle
+        run: ./Scripts/build_app.sh
+
+      - name: Verify app bundle structure
+        run: |
+          test -x build/AuraNotch.app/Contents/MacOS/AuraNotch
+          test -f build/AuraNotch.app/Contents/Info.plist
+          test -f build/AuraNotch.app/Contents/Resources/AppIcon.icns
+          test -f build/AuraNotch.app/Contents/Resources/PrivacyInfo.xcprivacy

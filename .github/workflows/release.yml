@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build macOS DMG & ZIP
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Resolve version
+        id: version
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: swift test --disable-sandbox
+
+      - name: Package DMG and ZIP
+        env:
+          AURA_VERSION: ${{ steps.version.outputs.version }}
+        run: ./Scripts/package_for_github.sh
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd build/dist
+          shasum -a 256 AuraNotch-*.dmg AuraNotch-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "AuraNotch ${{ steps.version.outputs.tag }}"
+          generate_release_notes: true
+          files: |
+            build/dist/AuraNotch-*.dmg
+            build/dist/AuraNotch-*.zip
+            build/dist/SHA256SUMS.txt

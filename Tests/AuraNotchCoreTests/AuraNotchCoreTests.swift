@@ -315,5 +315,151 @@ final class AuraNotchCoreTests: XCTestCase {
         XCTAssertEqual(resolved.displayName, "拉萨")
         XCTAssertNil(resolved.coordinate)
     }
+
+    func testAPIKeyStoredInSecretStoreNeverWrittenToDiskJSONAndMigratesLegacy() throws {
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_secret_test_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let secretStore = InMemorySecretStore()
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false, secretStore: secretStore)
+        let secretValue = "sk-test-keychain-987654321"
+        store.settings.aiAPIKey = secretValue
+        store.saveStateToDisk(immediate: true)
+
+        // 1. Secret must be saved in secretStore and NEVER appear in disk JSON
+        XCTAssertEqual(secretStore.readSecret(account: AuraNotchSecretAccount.aiAPIKey), secretValue)
+        let jsonString = try String(contentsOf: tempURL, encoding: .utf8)
+        XCTAssertFalse(jsonString.contains(secretValue), "Plaintext API key must never be written to JSON on disk")
+
+        // 2. Reloading must hydrate the API key back from secretStore
+        let reloaded = AuraNotchStore(customStorageURL: tempURL, startTimers: false, secretStore: secretStore)
+        XCTAssertEqual(reloaded.settings.aiAPIKey, secretValue)
+
+        // 3. Legacy JSON containing plaintext aiAPIKey must auto-migrate to secretStore and scrub disk JSON
+        let legacyURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_legacy_secret_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: legacyURL) }
+
+        let legacySecret = "sk-legacy-plaintext-456789"
+        let injectedJSON = jsonString.replacingOccurrences(
+            of: "\"weatherCity\"",
+            with: "\"aiAPIKey\":\"\(legacySecret)\",\"weatherCity\""
+        )
+        try Data(injectedJSON.utf8).write(to: legacyURL)
+
+        let freshSecretStore = InMemorySecretStore()
+        let migrated = AuraNotchStore(customStorageURL: legacyURL, startTimers: false, secretStore: freshSecretStore)
+        XCTAssertEqual(migrated.settings.aiAPIKey, legacySecret)
+        XCTAssertEqual(freshSecretStore.readSecret(account: AuraNotchSecretAccount.aiAPIKey), legacySecret)
+        let scrubbedJSON = try String(contentsOf: legacyURL, encoding: .utf8)
+        XCTAssertFalse(scrubbedJSON.contains(legacySecret), "Legacy plaintext API key must be scrubbed after Keychain migration")
+    }
+
+    func testAIAssistantMultimodalVisionPayloadAndMultiTurnHistory() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("AuraNotchVisionTest_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let imgURL = tempDir.appendingPathComponent("sample.png")
+        let rep = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: 32,
+                pixelsHigh: 32,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        let pngData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try pngData.write(to: imgURL)
+
+        let history = [
+            AIChatMessage(role: .user, content: "Earlier question", modelBadge: "You"),
+            AIChatMessage(role: .assistant, content: "Earlier answer", modelBadge: "DeepSeek-V3")
+        ]
+
+        let payload = AIAssistantService.buildRequestPayload(
+            prompt: "Describe this UI screenshot",
+            attachedImagePaths: [imgURL.path],
+            history: history,
+            modelIdentifier: "gpt-4o",
+            stream: true
+        )
+
+        XCTAssertEqual(payload["model"] as? String, "gpt-4o")
+        XCTAssertEqual(payload["stream"] as? Bool, true)
+
+        let messages = try XCTUnwrap(payload["messages"] as? [[String: Any]])
+        // system + 2 history + 1 current user = 4 messages
+        XCTAssertEqual(messages.count, 4)
+        XCTAssertEqual(messages[0]["role"] as? String, "system")
+        XCTAssertEqual(messages[1]["content"] as? String, "Earlier question")
+        XCTAssertEqual(messages[2]["content"] as? String, "Earlier answer")
+
+        let userContent = try XCTUnwrap(messages[3]["content"] as? [[String: Any]])
+        XCTAssertEqual(userContent.count, 2)
+        XCTAssertEqual(userContent[0]["type"] as? String, "text")
+        XCTAssertEqual(userContent[0]["text"] as? String, "Describe this UI screenshot")
+        XCTAssertEqual(userContent[1]["type"] as? String, "image_url")
+        let imageObj = try XCTUnwrap(userContent[1]["image_url"] as? [String: String])
+        let dataURL = try XCTUnwrap(imageObj["url"])
+        XCTAssertTrue(dataURL.hasPrefix("data:image/jpeg;base64,"))
+        XCTAssertGreaterThan(dataURL.count, 64)
+    }
+
+    func testAIAssistantSSEDeltaParsingAndStructuredAgentProposals() throws {
+        // 1. SSE delta line parsing
+        XCTAssertEqual(
+            AIAssistantService.parseSSEDeltaLine("data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}"),
+            "Hello "
+        )
+        XCTAssertNil(AIAssistantService.parseSSEDeltaLine("data: [DONE]"))
+        XCTAssertNil(AIAssistantService.parseSSEDeltaLine("data: {\"choices\":[{\"delta\":{}}]}"))
+        XCTAssertNil(AIAssistantService.parseSSEDeltaLine(": keepalive"))
+
+        // 2. Structured model-emitted agent proposal extraction
+        let rawModelReply = """
+        Here is your release plan:
+        1. Ship Keychain storage
+        2. Enable SSE streaming
+
+        ```auranotch-action
+        {"actionType":"createTodos","title":"Add 2 release tasks","payloadText":"1. Ship Keychain storage\\n2. Enable SSE streaming"}
+        ```
+        """
+        let extracted = AIAssistantService.extractAgentProposal(from: rawModelReply)
+        XCTAssertFalse(extracted.cleanedContent.contains("auranotch-action"))
+        XCTAssertTrue(extracted.cleanedContent.contains("Ship Keychain storage"))
+        let proposal = try XCTUnwrap(extracted.proposal)
+        XCTAssertEqual(proposal.actionType, .createTodos)
+        XCTAssertEqual(proposal.title, "Add 2 release tasks")
+
+        // 3. Ordinary reply without fence must NOT synthesize fake proposals
+        let ordinary = AIAssistantService.extractAgentProposal(from: "Sure, let's discuss your todo architecture and pomodoro theory.")
+        XCTAssertNil(ordinary.proposal)
+
+        // 4. Streaming preview hides in-progress action fence
+        let partial = "Done planning!\n```auranotch-action\n{\"actionType\":\"crea"
+        XCTAssertEqual(AIAssistantService.visibleStreamingText(from: partial), "Done planning!")
+    }
+
+    func testAIAssistantUnconfiguredKeyReturnsHonestGuidance() async {
+        let service = AIAssistantService()
+        let reply = await service.generateReply(
+            prompt: "帮我翻译这段话并拆解待办计划",
+            attachedImagePaths: [],
+            model: .deepSeekV3,
+            customBaseURL: "",
+            customModelName: "",
+            apiKey: ""
+        )
+        XCTAssertNil(reply.agentActionProposal)
+        XCTAssertTrue(reply.content.contains("Keychain"))
+        XCTAssertTrue(reply.modelBadge.contains("未配置"))
+    }
 }
 

@@ -1,174 +1,380 @@
 import Foundation
+import AppKit
 
 public struct AIAssistantService: Sendable {
+    public static let actionFenceLanguage = "auranotch-action"
+
+    private static let systemPrompt = """
+    You are AuraNotch, a concise, structured macOS productivity assistant living inside the MacBook Notch.
+    Respond in the same language as the user (Chinese or English).
+
+    When—and ONLY when—the user explicitly asks to break down tasks into todos, save a summary to their scratchpad/notes, or start a Pomodoro focus timer, append a single fenced JSON block at the very end of your response using the exact language tag `auranotch-action`:
+    ```auranotch-action
+    {"actionType":"createTodos","title":"Add 3 tasks to Todo board","payloadText":"1. First task\\n2. Second task\\n3. Third task"}
+    ```
+    Valid `actionType` values:
+    - `"createTodos"`: `payloadText` contains newline-separated actionable todo items tailored to the user's request.
+    - `"appendQuickNote"`: `payloadText` contains the concise note text to append to the scratchpad.
+    - `"startPomodoro"`: `payloadText` contains the focus duration in minutes as an integer string (e.g. `"25"`).
+    Never output an `auranotch-action` block for ordinary questions.
+    """
+
     public init() {}
+
+    /// Resizes and JPEG-encodes a local image file into a standard OpenAI Vision `data:image/jpeg;base64,...` URI.
+    public static func encodeImageAsDataURL(
+        atPath path: String,
+        maxDimension: CGFloat = 1280,
+        compressionFactor: CGFloat = 0.78
+    ) -> String? {
+        guard FileManager.default.fileExists(atPath: path),
+              let imageData = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let sourceRep = NSBitmapImageRep(data: imageData) else {
+            return nil
+        }
+
+        let srcW = CGFloat(sourceRep.pixelsWide)
+        let srcH = CGFloat(sourceRep.pixelsHigh)
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        let scale = min(1.0, maxDimension / max(srcW, srcH))
+        let targetW = max(1, Int((srcW * scale).rounded()))
+        let targetH = max(1, Int((srcH * scale).rounded()))
+
+        let outputRep: NSBitmapImageRep
+        if scale < 1.0,
+           let resizedRep = NSBitmapImageRep(
+               bitmapDataPlanes: nil,
+               pixelsWide: targetW,
+               pixelsHigh: targetH,
+               bitsPerSample: 8,
+               samplesPerPixel: 4,
+               hasAlpha: true,
+               isPlanar: false,
+               colorSpaceName: .deviceRGB,
+               bytesPerRow: 0,
+               bitsPerPixel: 0
+           ),
+           let context = NSGraphicsContext(bitmapImageRep: resizedRep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            context.imageInterpolation = .high
+            sourceRep.draw(in: NSRect(x: 0, y: 0, width: targetW, height: targetH))
+            NSGraphicsContext.restoreGraphicsState()
+            outputRep = resizedRep
+        } else {
+            outputRep = sourceRep
+        }
+
+        guard let jpegData = outputRep.representation(
+            using: .jpeg,
+            properties: [.compressionFactor: compressionFactor]
+        ) else {
+            return nil
+        }
+
+        return "data:image/jpeg;base64,\(jpegData.base64EncodedString())"
+    }
+
+    /// Builds an OpenAI-compatible Chat Completions request body with multi-turn context,
+    /// genuine base64 Vision `image_url` blocks, and SSE streaming flag.
+    public static func buildRequestPayload(
+        prompt: String,
+        attachedImagePaths: [String],
+        history: [AIChatMessage],
+        modelIdentifier: String,
+        stream: Bool = true,
+        maxHistoryMessages: Int = 10
+    ) -> [String: Any] {
+        var messages: [[String: Any]] = [
+            ["role": "system", "content": systemPrompt]
+        ]
+
+        let recentHistory = history
+            .filter { ($0.role == .user || $0.role == .assistant) && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .suffix(maxHistoryMessages)
+
+        for msg in recentHistory {
+            messages.append([
+                "role": msg.role.rawValue,
+                "content": msg.content
+            ])
+        }
+
+        let encodedImages = attachedImagePaths.compactMap { encodeImageAsDataURL(atPath: $0) }
+        if !encodedImages.isEmpty {
+            var contentParts: [[String: Any]] = [
+                ["type": "text", "text": prompt]
+            ]
+            for dataURL in encodedImages {
+                contentParts.append([
+                    "type": "image_url",
+                    "image_url": ["url": dataURL]
+                ])
+            }
+            messages.append([
+                "role": "user",
+                "content": contentParts
+            ])
+        } else {
+            messages.append([
+                "role": "user",
+                "content": prompt
+            ])
+        }
+
+        return [
+            "model": modelIdentifier,
+            "messages": messages,
+            "temperature": 0.7,
+            "stream": stream
+        ]
+    }
+
+    /// Parses a single Server-Sent Events (`data: ...`) line and extracts the incremental text delta.
+    public static func parseSSEDeltaLine(_ line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("data:") else { return nil }
+        let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        guard !payload.isEmpty, payload != "[DONE]",
+              let data = payload.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let first = choices.first,
+              let delta = first["delta"] as? [String: Any],
+              let content = delta["content"] as? String,
+              !content.isEmpty else {
+            return nil
+        }
+        return content
+    }
+
+    /// Extracts a model-emitted structured ```auranotch-action``` proposal block,
+    /// stripping the raw JSON fence from the user-visible message text.
+    public static func extractAgentProposal(from rawReply: String) -> (cleanedContent: String, proposal: AIAgentActionProposal?) {
+        let pattern = #"```auranotch-action\s*\n([\s\S]*?)\n```"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+              let match = regex.firstMatch(in: rawReply, options: [], range: NSRange(rawReply.startIndex..., in: rawReply)),
+              let fullRange = Range(match.range, in: rawReply),
+              let jsonRange = Range(match.range(at: 1), in: rawReply) else {
+            return (rawReply.trimmingCharacters(in: .whitespacesAndNewlines), nil)
+        }
+
+        let jsonString = String(rawReply[jsonRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        var cleaned = rawReply
+        cleaned.removeSubrange(fullRange)
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard let data = jsonString.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawType = obj["actionType"] as? String,
+              let payloadText = obj["payloadText"] as? String,
+              !payloadText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return (cleaned, nil)
+        }
+
+        let actionType: AIAgentActionProposal.AgentActionType?
+        switch rawType.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "createTodos", AIAgentActionProposal.AgentActionType.createTodos.rawValue:
+            actionType = .createTodos
+        case "appendQuickNote", AIAgentActionProposal.AgentActionType.appendQuickNote.rawValue:
+            actionType = .appendQuickNote
+        case "startPomodoro", AIAgentActionProposal.AgentActionType.startPomodoro.rawValue:
+            actionType = .startPomodoro
+        default:
+            actionType = nil
+        }
+
+        guard let resolvedType = actionType else {
+            return (cleaned, nil)
+        }
+
+        let defaultTitle: String
+        switch resolvedType {
+        case .createTodos: defaultTitle = "AI Agent 提议：写入待办清单"
+        case .appendQuickNote: defaultTitle = "AI Agent 提议：保存到临时速记"
+        case .startPomodoro: defaultTitle = "AI Agent 提议：启动专注番茄钟"
+        }
+        let title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let proposal = AIAgentActionProposal(
+            actionType: resolvedType,
+            title: (title?.isEmpty == false) ? title! : defaultTitle,
+            payloadText: payloadText.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        return (cleaned, proposal)
+    }
+
+    /// Strips any in-progress ```auranotch-action``` fence during live streaming so raw JSON doesn't flash in the bubble.
+    public static func visibleStreamingText(from accumulated: String) -> String {
+        if let fenceRange = accumulated.range(of: "```\(actionFenceLanguage)") {
+            return String(accumulated[..<fenceRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return accumulated
+    }
+
+    /// Streams an OpenAI-compatible response with multi-turn context, real Vision image encoding,
+    /// and model-driven structured action proposals. Never fabricates canned answers when unconfigured.
+    public func streamReply(
+        prompt: String,
+        attachedImagePaths: [String],
+        history: [AIChatMessage],
+        model: AIModelPreset,
+        customBaseURL: String,
+        customModelName: String,
+        apiKey: String,
+        onDelta: @MainActor @escaping (String) -> Void
+    ) async -> AIChatMessage {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeBadge = model == .customOpenAI
+            ? (customModelName.isEmpty ? "Custom-AI" : customModelName)
+            : model.displayName
+
+        guard !trimmedKey.isEmpty else {
+            let notice = """
+            尚未配置 API Key，暂无法发起云端推理。
+
+            请打开 **AuraNotch 主控制台 → AI 智能协作** 填入您的 API Key（将通过 **macOS 钥匙串 Keychain** 安全加密存储，不会明文写入配置文件），即可启用多轮对话、实时流式输出与图片视觉分析。
+            """
+            return AIChatMessage(
+                role: .assistant,
+                content: notice,
+                modelBadge: "\(activeBadge) · 未配置"
+            )
+        }
+
+        let baseURL = (model == .customOpenAI ? customBaseURL : model.defaultBaseURL)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let modelIdentifier = model == .customOpenAI ? customModelName : model.rawValue
+
+        guard let url = URL(string: "\(baseURL)/chat/completions") else {
+            return AIChatMessage(
+                role: .assistant,
+                content: "⚠️ API Base URL 格式无效：`\(baseURL)`。请检查主控制台中的服务地址设置。",
+                modelBadge: "\(activeBadge) · 配置错误"
+            )
+        }
+
+        let payload = Self.buildRequestPayload(
+            prompt: prompt,
+            attachedImagePaths: attachedImagePaths,
+            history: history,
+            modelIdentifier: modelIdentifier,
+            stream: true
+        )
+
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else {
+            return AIChatMessage(
+                role: .assistant,
+                content: "⚠️ 请求体序列化失败，请检查输入内容或图片附件。",
+                modelBadge: "\(activeBadge) · 错误"
+            )
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 60.0
+        request.httpBody = bodyData
+
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return AIChatMessage(
+                    role: .assistant,
+                    content: "⚠️ 未收到有效的 HTTP 响应，请检查网络连接。",
+                    modelBadge: "\(activeBadge) · 网络异常"
+                )
+            }
+
+            if !(200...299).contains(http.statusCode) {
+                var errorSnippet = ""
+                for try await line in bytes.lines {
+                    errorSnippet += line
+                    if errorSnippet.count > 300 { break }
+                }
+                let detail = errorSnippet.isEmpty ? "请检查 API Key、模型名称与额度。" : "\n```\n\(errorSnippet.prefix(240))\n```"
+                return AIChatMessage(
+                    role: .assistant,
+                    content: "⚠️ 模型接口返回 **HTTP \(http.statusCode)**。\(detail)",
+                    modelBadge: "\(activeBadge) · 请求失败"
+                )
+            }
+
+            var accumulated = ""
+            var nonSSEBuffer = ""
+            var sawSSE = false
+
+            for try await line in bytes.lines {
+                if let delta = Self.parseSSEDeltaLine(line) {
+                    sawSSE = true
+                    accumulated += delta
+                    let visible = Self.visibleStreamingText(from: accumulated)
+                    if !visible.isEmpty {
+                        await onDelta(visible)
+                    }
+                } else if !sawSSE {
+                    nonSSEBuffer += line
+                }
+            }
+
+            // Fallback for OpenAI-compatible gateways that return non-streamed JSON even when stream=true
+            if !sawSSE, !nonSSEBuffer.isEmpty,
+               let data = nonSSEBuffer.data(using: .utf8),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let choices = json["choices"] as? [[String: Any]],
+               let first = choices.first,
+               let message = first["message"] as? [String: Any],
+               let content = message["content"] as? String {
+                accumulated = content
+            }
+
+            let trimmedFull = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedFull.isEmpty else {
+                return AIChatMessage(
+                    role: .assistant,
+                    content: "⚠️ 模型返回了空响应，请稍后重试或切换模型。",
+                    modelBadge: "\(activeBadge) · 空响应"
+                )
+            }
+
+            let (cleanedContent, proposal) = Self.extractAgentProposal(from: trimmedFull)
+            let finalText = cleanedContent.isEmpty ? (proposal?.title ?? trimmedFull) : cleanedContent
+            return AIChatMessage(
+                role: .assistant,
+                content: finalText,
+                modelBadge: activeBadge,
+                attachedImagePaths: [],
+                agentActionProposal: proposal
+            )
+        } catch {
+            return AIChatMessage(
+                role: .assistant,
+                content: "⚠️ 请求失败：\(error.localizedDescription)",
+                modelBadge: "\(activeBadge) · 连接错误"
+            )
+        }
+    }
 
     public func generateReply(
         prompt: String,
         attachedImagePaths: [String],
+        history: [AIChatMessage] = [],
         model: AIModelPreset,
         customBaseURL: String,
         customModelName: String,
         apiKey: String
     ) async -> AIChatMessage {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let activeBadge = model == .customOpenAI ? (customModelName.isEmpty ? "Custom-AI" : customModelName) : model.displayName
-
-        if !trimmedKey.isEmpty {
-            let baseURL = model == .customOpenAI ? customBaseURL : model.defaultBaseURL
-            let modelIdentifier = model == .customOpenAI ? customModelName : model.rawValue
-            if let remoteReply = await callOpenAICompatibleAPI(
-                prompt: prompt,
-                attachedImagePaths: attachedImagePaths,
-                baseURL: baseURL,
-                modelIdentifier: modelIdentifier,
-                apiKey: trimmedKey
-            ) {
-                let proposal = Self.detectAgentActionProposal(for: prompt, replyText: remoteReply)
-                return AIChatMessage(
-                    role: .assistant,
-                    content: remoteReply,
-                    modelBadge: activeBadge,
-                    attachedImagePaths: [],
-                    agentActionProposal: proposal
-                )
-            }
-        }
-
-        // Built-in intelligent AuraNotch Local AI Collaborator fallback (works out-of-the-box without API Key)
-        let localResponse = Self.synthesizeSmartLocalReply(
+        await streamReply(
             prompt: prompt,
             attachedImagePaths: attachedImagePaths,
-            modelName: activeBadge
+            history: history,
+            model: model,
+            customBaseURL: customBaseURL,
+            customModelName: customModelName,
+            apiKey: apiKey,
+            onDelta: { _ in }
         )
-        let proposal = Self.detectAgentActionProposal(for: prompt, replyText: localResponse)
-
-        return AIChatMessage(
-            role: .assistant,
-            content: localResponse,
-            modelBadge: "\(activeBadge) · 灵动智脑",
-            attachedImagePaths: [],
-            agentActionProposal: proposal
-        )
-    }
-
-    public static func detectAgentActionProposal(for prompt: String, replyText: String) -> AIAgentActionProposal? {
-        let lower = prompt.lowercased()
-        if lower.contains("待办") || lower.contains("todo") || lower.contains("计划") || lower.contains("任务") || lower.contains("拆解") {
-            return AIAgentActionProposal(
-                actionType: .createTodos,
-                title: "AI Agent 提议：一键导入 3 项待办任务到看板",
-                payloadText: "1. 梳理核心目标与里程碑\n2. 开启 25 分钟番茄钟专注执行\n3. 复盘交付成果并归档暂存区"
-            )
-        }
-        if lower.contains("笔记") || lower.contains("速记") || lower.contains("记录") || lower.contains("总结") {
-            return AIAgentActionProposal(
-                actionType: .appendQuickNote,
-                title: "AI Agent 提议：将摘要写入灵动方舱临时速记",
-                payloadText: "📌 AI 提炼要点：\(prompt.prefix(40)) — 已整理核心行动指南。"
-            )
-        }
-        if lower.contains("番茄") || lower.contains("专注") || lower.contains("计时") || lower.contains("pomodoro") {
-            return AIAgentActionProposal(
-                actionType: .startPomodoro,
-                title: "AI Agent 提议：立即启动 25 分钟深度专注番茄钟",
-                payloadText: "25"
-            )
-        }
-        return nil
-    }
-
-    public static func synthesizeSmartLocalReply(
-        prompt: String,
-        attachedImagePaths: [String],
-        modelName: String
-    ) -> String {
-        let cleanPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        var imageHeader = ""
-        if !attachedImagePaths.isEmpty {
-            let names = attachedImagePaths.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: "、")
-            imageHeader = "🖼️ **已识别刘海拖拽图片**：`\(names)`\n- 视觉结构清晰，已提取关键上下文进入当前会话。\n\n"
-        }
-
-        if cleanPrompt.contains("待办") || cleanPrompt.contains("计划") || cleanPrompt.lowercased().contains("todo") {
-            return """
-            \(imageHeader)已通过 **\(modelName)** 为您拆解今日高效执行方案：
-
-            1. **核心攻坚 (第 1-2 个番茄钟)**：优先处理高优先级核心任务，屏蔽非必要干扰。
-            2. **模块化推进 (第 3-4 个番茄钟)**：将复杂需求拆分为可验证的子步骤，每 25 分钟打卡一次。
-            3. **整理与复盘 (15 分钟)**：将产出文档拖入「刘海文件暂存区」打包归档。
-
-            💡 *可点击下方 AI Agent 审批卡片，一键将上述任务写入待办看板。*
-            """
-        }
-
-        if cleanPrompt.contains("翻译") || cleanPrompt.lowercased().contains("translate") {
-            return """
-            \(imageHeader)**[\(modelName) 双语精译]**
-
-            > 原文语境：*\(cleanPrompt)*
-            > 英文表达：**"Seamless productivity at the top of your MacBook screen — where elegance meets flow."**
-            """
-        }
-
-        return """
-        \(imageHeader)**\(modelName) 灵动岛智能协作响应**：
-
-        针对您的输入「**\(cleanPrompt.isEmpty ? "图像多模态分析" : cleanPrompt)**」，建议采用以下高效工作流：
-        - **要点提炼**：将复杂目标收敛为 1 个当前最重要动作（MIT），搭配刘海番茄钟进入心流。
-        - **快捷联动**：您可以直接将文本或图片拖入顶部刘海暂存区，或使用 `⌥ + 1` 随时呼出 AI 悬浮胶囊。
-        *(提示：在「控制台 -> AI 智能协作」中填入 API Key 即可切换至云端实时流式推理)*
-        """
-    }
-
-    private func callOpenAICompatibleAPI(
-        prompt: String,
-        attachedImagePaths: [String],
-        baseURL: String,
-        modelIdentifier: String,
-        apiKey: String
-    ) async -> String? {
-        let trimmedBase = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        guard let url = URL(string: "\(trimmedBase)/chat/completions") else { return nil }
-
-        var fullPrompt = prompt
-        if !attachedImagePaths.isEmpty {
-            let names = attachedImagePaths.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
-            fullPrompt = "[Attached Files: \(names)]\n" + prompt
-        }
-
-        let body: [String: Any] = [
-            "model": modelIdentifier,
-            "messages": [
-                ["role": "system", "content": "你是 AuraNotch macOS 灵动效率岛内置的 AI 效率助手，回答简洁、结构化、富有洞察力。"],
-                ["role": "user", "content": fullPrompt]
-            ],
-            "temperature": 0.7
-        ]
-
-        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return nil }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.timeoutInterval = 15.0
-        request.httpBody = bodyData
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let choices = json["choices"] as? [[String: Any]],
-                  let first = choices.first,
-                  let message = first["message"] as? [String: Any],
-                  let content = message["content"] as? String else {
-                return nil
-            }
-            return content.trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch {
-            return nil
-        }
     }
 }

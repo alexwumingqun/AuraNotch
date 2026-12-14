@@ -79,7 +79,7 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
 </plist>
 EOF
 
-ENTITLEMENTS="$PROJECT_DIR/Resources/AuraNotch.entitlements"
+ENTITLEMENTS="${AURA_ENTITLEMENTS:-$PROJECT_DIR/Resources/AuraNotch-Direct.entitlements}"
 if [ -f "$ENTITLEMENTS" ]; then
     codesign --force --deep --sign - --entitlements "$ENTITLEMENTS" "$APP_BUNDLE" 2>/dev/null || true
 else

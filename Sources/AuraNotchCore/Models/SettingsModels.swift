@@ -398,6 +398,53 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.notificationSoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationSoundEnabled) ?? d.notificationSoundEnabled
         self.weatherCity = try c.decodeIfPresent(String.self, forKey: .weatherCity) ?? d.weatherCity
     }
+
+    /// Encodes all user preferences while intentionally excluding `aiAPIKey`,
+    /// which is stored exclusively in macOS Keychain via `KeychainSecretStore`.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(morphology, forKey: .morphology)
+        try c.encode(materialStyle, forKey: .materialStyle)
+        try c.encode(leftBadgeStyle, forKey: .leftBadgeStyle)
+        try c.encode(rightWingMode, forKey: .rightWingMode)
+        try c.encode(customSymbolName, forKey: .customSymbolName)
+        try c.encode(notchPetStyle, forKey: .notchPetStyle)
+        try c.encode(showPullCordAnimation, forKey: .showPullCordAnimation)
+        try c.encode(showPinButtonInNotch, forKey: .showPinButtonInNotch)
+        try c.encode(hideInFullscreenApps, forKey: .hideInFullscreenApps)
+        try c.encode(selectedScreenIndex, forKey: .selectedScreenIndex)
+        try c.encode(widthOffset, forKey: .widthOffset)
+        try c.encode(heightOffset, forKey: .heightOffset)
+        try c.encode(collapseDebounceMs, forKey: .collapseDebounceMs)
+        try c.encode(expandOnHover, forKey: .expandOnHover)
+        try c.encode(nonActivatingHoverMode, forKey: .nonActivatingHoverMode)
+        try c.encode(enabledCockpitWidgets, forKey: .enabledCockpitWidgets)
+        try c.encode(adaptiveStretchWidgets, forKey: .adaptiveStretchWidgets)
+        try c.encode(scratchpadText, forKey: .scratchpadText)
+        try c.encode(scratchpadColorTheme, forKey: .scratchpadColorTheme)
+        try c.encode(scratchpadFontSize, forKey: .scratchpadFontSize)
+        try c.encode(showSongTitleInCompact, forKey: .showSongTitleInCompact)
+        try c.encode(showLyricsInCompact, forKey: .showLyricsInCompact)
+        try c.encode(enableBottomLeftLyricDanmaku, forKey: .enableBottomLeftLyricDanmaku)
+        try c.encode(preferredMusicSource, forKey: .preferredMusicSource)
+        try c.encode(customLyricsLRC, forKey: .customLyricsLRC)
+        try c.encode(selectedAIModel, forKey: .selectedAIModel)
+        try c.encode(customAIBaseURL, forKey: .customAIBaseURL)
+        try c.encode(customAIModelName, forKey: .customAIModelName)
+        // Intentionally omit `aiAPIKey` from JSON persistence on disk.
+        try c.encode(enableOption1FloatingCapsule, forKey: .enableOption1FloatingCapsule)
+        try c.encode(enableOptionTildeNotchToggle, forKey: .enableOptionTildeNotchToggle)
+        try c.encode(enableHydrationReminder, forKey: .enableHydrationReminder)
+        try c.encode(hydrationIntervalMinutes, forKey: .hydrationIntervalMinutes)
+        try c.encode(enableSedentaryReminder, forKey: .enableSedentaryReminder)
+        try c.encode(sedentaryIntervalMinutes, forKey: .sedentaryIntervalMinutes)
+        try c.encode(enableBedtimeReminder, forKey: .enableBedtimeReminder)
+        try c.encode(bedtimeHour, forKey: .bedtimeHour)
+        try c.encode(enableChargingAnimation, forKey: .enableChargingAnimation)
+        try c.encode(enableActiveAppLinkageNotification, forKey: .enableActiveAppLinkageNotification)
+        try c.encode(notificationSoundEnabled, forKey: .notificationSoundEnabled)
+        try c.encode(weatherCity, forKey: .weatherCity)
+    }
 }
 
 /// Pure, layout-independent hotkey matcher for Option+1 (keyCode 18) and Option+`/Option+~ (keyCode 50).

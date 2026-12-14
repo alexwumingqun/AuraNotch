@@ -173,7 +173,7 @@ public final class MusicNowPlayingService {
 
         var req = URLRequest(url: url)
         req.timeoutInterval = 4.0
-        req.setValue("AuraNotch/1.0 (https://github.com/morluto/rea)", forHTTPHeaderField: "User-Agent")
+        req.setValue("AuraNotch/1.1 (https://github.com/wushaonan/AuraNotch)", forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)

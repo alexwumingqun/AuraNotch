@@ -4,7 +4,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-VERSION="${AURA_VERSION:-1.0.1}"
+VERSION="${AURA_VERSION:-1.1.0}"
 export AURA_VERSION="$VERSION"
 APP_BUNDLE="$PROJECT_DIR/build/AuraNotch.app"
 DIST_DIR="$PROJECT_DIR/build/dist"

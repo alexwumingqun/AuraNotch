@@ -16,11 +16,7 @@ public struct NotchCompactBarView: View {
             HStack(spacing: 6) {
                 leftWingView
                 if store.settings.notchPetStyle != .none {
-                    Text(store.settings.notchPetStyle.emojiAvatar)
-                        .font(.system(size: 11.5))
-                        .scaleEffect(x: store.petMovingRight ? 1 : -1, y: 1)
-                        .offset(x: min(max(store.petHorizontalOffset * 0.12, -5), 5), y: 0)
-                        .animation(.linear(duration: 0.18), value: store.petHorizontalOffset)
+                    NotchCompactWalkingPet(motion: store.motion, petStyle: store.settings.notchPetStyle)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,16 +121,8 @@ public struct NotchCompactBarView: View {
         switch store.settings.rightWingMode {
         case .lyricsTicker:
             HStack(spacing: 6) {
-                // Mini spectrum bars
-                HStack(alignment: .center, spacing: 1.8) {
-                    ForEach(0..<4, id: \.self) { idx in
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(Color(hex: store.nowPlaying.accentHex))
-                            .frame(width: 2.2, height: max(3, store.audioSpectrumBars[idx] * 13))
-                            .animation(.easeInOut(duration: 0.16), value: store.audioSpectrumBars[idx])
-                    }
-                }
-                .frame(height: 14)
+                // Mini spectrum bars (isolated high-frequency observer)
+                NotchCompactSpectrumBars(motion: store.motion, accentHex: store.nowPlaying.accentHex)
 
                 if store.settings.showLyricsInCompact, let line = store.currentAndNextLyric.current {
                     Text(line.text)
@@ -188,5 +176,35 @@ public struct NotchCompactBarView: View {
                     .lineLimit(1)
             }
         }
+    }
+}
+
+private struct NotchCompactWalkingPet: View {
+    @ObservedObject var motion: NotchMotionState
+    let petStyle: NotchPetStyle
+
+    var body: some View {
+        Text(petStyle.emojiAvatar)
+            .font(.system(size: 11.5))
+            .scaleEffect(x: motion.petMovingRight ? 1 : -1, y: 1)
+            .offset(x: min(max(motion.petHorizontalOffset * 0.12, -5), 5), y: 0)
+            .animation(.linear(duration: 0.18), value: motion.petHorizontalOffset)
+    }
+}
+
+private struct NotchCompactSpectrumBars: View {
+    @ObservedObject var motion: NotchMotionState
+    let accentHex: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 1.8) {
+            ForEach(0..<4, id: \.self) { idx in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color(hex: accentHex))
+                    .frame(width: 2.2, height: max(3, motion.audioSpectrumBars[idx] * 13))
+                    .animation(.easeInOut(duration: 0.16), value: motion.audioSpectrumBars[idx])
+            }
+        }
+        .frame(height: 14)
     }
 }

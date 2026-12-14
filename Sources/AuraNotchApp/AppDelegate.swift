@@ -49,6 +49,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            _ = store.handleURLCommand(url)
+        }
+    }
+
     public func openStudioWindow() {
         if let existing = studioWindow {
             existing.makeKeyAndOrderFront(nil)

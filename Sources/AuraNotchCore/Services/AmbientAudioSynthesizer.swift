@@ -1,10 +1,53 @@
 import Foundation
 import AVFoundation
 
+/// Lock-protected real-time audio energy meter shared safely between the AVAudioSourceNode render thread and MainActor.
+final class AudioSpectrumMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bars: [Double] = [0.18, 0.24, 0.16, 0.28, 0.20, 0.22, 0.15, 0.19]
+
+    func update(rmsLeft: Float, rmsRight: Float, lfo: Float, highFreqEnergy: Float) {
+        // Normalize typical synth amplitude (~0.01...0.10) into expressive 0.18...0.96 bar heights
+        let baseL = min(Double(rmsLeft) * 14.0, 0.85)
+        let baseR = min(Double(rmsRight) * 14.0, 0.85)
+        let hi = min(Double(highFreqEnergy) * 18.0, 0.90)
+        let mod = Double(lfo)
+
+        let nextBars: [Double] = [
+            min(max(0.16 + baseL * 0.95, 0.16), 0.96),
+            min(max(0.18 + baseL * 0.80 + mod * 0.24, 0.16), 0.96),
+            min(max(0.16 + (baseL + baseR) * 0.52 + hi * 0.22, 0.16), 0.96),
+            min(max(0.20 + hi * 0.78 + mod * 0.18, 0.16), 0.96),
+            min(max(0.18 + baseR * 0.85 + hi * 0.20, 0.16), 0.96),
+            min(max(0.16 + baseL * 0.65 + (1.0 - mod) * 0.26, 0.16), 0.96),
+            min(max(0.16 + hi * 0.68 + baseR * 0.25, 0.16), 0.96),
+            min(max(0.16 + baseR * 0.92, 0.16), 0.96)
+        ]
+
+        lock.lock()
+        bars = nextBars
+        lock.unlock()
+    }
+
+    func snapshot() -> [Double] {
+        lock.lock()
+        let copy = bars
+        lock.unlock()
+        return copy
+    }
+
+    func reset() {
+        lock.lock()
+        bars = [0.18, 0.24, 0.16, 0.28, 0.20, 0.22, 0.15, 0.19]
+        lock.unlock()
+    }
+}
+
 @MainActor
 public final class AmbientAudioSynthesizer {
     private var engine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
+    private let meter = AudioSpectrumMeter()
     public private(set) var isRunning: Bool = false
     public var volume: Float = 0.25 {
         didSet {
@@ -15,6 +58,12 @@ public final class AmbientAudioSynthesizer {
     private var currentPreset: AmbientSoundscapePreset = .midnightRain
 
     public init() {}
+
+    /// Returns the latest 8-band real-time audio energy bars measured from synthesized PCM frames.
+    public func sampleSpectrumBars() -> [Double]? {
+        guard isRunning else { return nil }
+        return meter.snapshot()
+    }
 
     public func start(preset: AmbientSoundscapePreset) {
         stop()
@@ -35,11 +84,17 @@ public final class AmbientAudioSynthesizer {
         var pinkB0: Float = 0
         var pinkB1: Float = 0
         var pinkB2: Float = 0
+        var prevSample: Float = 0
         let selectedPreset = preset
+        let meterRef = meter
 
         let node = AVAudioSourceNode { _, _, frameCount, audioBufferList -> OSStatus in
             let ablPointer = UnsafeMutableAudioBufferListPointer(audioBufferList)
             let twoPi: Float = 2.0 * .pi
+            var sumSqL: Float = 0
+            var sumSqR: Float = 0
+            var highDiffSum: Float = 0
+            var lastLfo: Float = 0
 
             for frame in 0..<Int(frameCount) {
                 let white = Float.random(in: -1.0...1.0)
@@ -51,6 +106,7 @@ public final class AmbientAudioSynthesizer {
                 lfoPhase += twoPi * 0.18 / sampleRate
                 if lfoPhase > twoPi { lfoPhase -= twoPi }
                 let lfo = (sin(lfoPhase) + 1.0) * 0.5
+                lastLfo = lfo
 
                 var sampleL: Float = 0
                 var sampleR: Float = 0
@@ -86,6 +142,11 @@ public final class AmbientAudioSynthesizer {
                     sampleR = pink * 0.33 + warmHum - crackle
                 }
 
+                sumSqL += sampleL * sampleL
+                sumSqR += sampleR * sampleR
+                highDiffSum += abs(sampleL - prevSample)
+                prevSample = sampleL
+
                 for buffer in ablPointer {
                     let buf: UnsafeMutableBufferPointer<Float> = UnsafeMutableBufferPointer(buffer)
                     if frame < buf.count {
@@ -99,6 +160,14 @@ public final class AmbientAudioSynthesizer {
                     }
                 }
             }
+
+            let n = max(Float(frameCount), 1)
+            meterRef.update(
+                rmsLeft: sqrt(sumSqL / n),
+                rmsRight: sqrt(sumSqR / n),
+                lfo: lastLfo,
+                highFreqEnergy: highDiffSum / n
+            )
             return noErr
         }
 
@@ -124,5 +193,6 @@ public final class AmbientAudioSynthesizer {
         sourceNode = nil
         engine = nil
         isRunning = false
+        meter.reset()
     }
 }

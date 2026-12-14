@@ -38,5 +38,7 @@ Please include:
 ## Privacy & Security Architecture Notes
 
 - **Local-First State**: Todos, Pomodoro sessions, and notes are stored locally in `~/Library/Application Support/AuraNotch/auranotch_state_v1.json`.
+- **Keychain-Backed Secrets**: AI provider API keys are stored exclusively in **macOS Keychain** (`Security.framework`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) via `KeychainSecretStore` and are excluded from disk JSON serialization (legacy plaintext keys are automatically migrated and scrubbed on startup).
+- **Direct vs. App Store Entitlements**: Direct GitHub builds use `Resources/AuraNotch-Direct.entitlements` (non-sandboxed, enabling local developer quick actions and `auranotch://` workflows), while Mac App Store builds use `Resources/AuraNotch.entitlements` (`app-sandbox = true`) with runtime sandbox graceful degradation.
 - **Zero Telemetry**: AuraNotch collects no analytics, crash telemetry, or user tracking data.
 - **Explicit Permissions**: Camera Mirror, Apple Music/Spotify AppleEvents, and external AI API calls are strictly opt-in and documented in [Resources/PrivacyInfo.xcprivacy](Resources/PrivacyInfo.xcprivacy).

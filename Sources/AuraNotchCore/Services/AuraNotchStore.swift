@@ -14,7 +14,12 @@ public final class AuraNotchStore: ObservableObject {
 
     // MARK: - Settings
     @Published public var settings: AuraNotchSettings {
-        didSet { saveStateToDisk() }
+        didSet {
+            if !isSavingSuppressed && settings.aiAPIKey != oldValue.aiAPIKey {
+                secretStore.writeSecret(settings.aiAPIKey, account: AuraNotchSecretAccount.aiAPIKey)
+            }
+            saveStateToDisk()
+        }
     }
 
     // MARK: - Todo & Calendar State
@@ -104,6 +109,7 @@ public final class AuraNotchStore: ObservableObject {
     private var debouncedSaveWorkItem: DispatchWorkItem?
     private var workspaceObserver: NSObjectProtocol?
     private let storageFileURL: URL
+    private let secretStore: SecretStorage
     private let debounceDiskWrites: Bool
     private var isSavingSuppressed = false
     private var previousChargingState: Bool = true
@@ -112,8 +118,18 @@ public final class AuraNotchStore: ObservableObject {
     private var lastBedtimeAlertDayKey: String = ""
     private var tickCounter: Int = 0
 
-    public init(customStorageURL: URL? = nil, startTimers: Bool = true) {
+    /// Returns true when the current process is running inside the Mac App Store App Sandbox.
+    public static var isRunningInAppSandbox: Bool {
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    }
+
+    public init(
+        customStorageURL: URL? = nil,
+        startTimers: Bool = true,
+        secretStore: SecretStorage? = nil
+    ) {
         self.debounceDiskWrites = startTimers
+        self.secretStore = secretStore ?? (customStorageURL != nil ? InMemorySecretStore() : KeychainSecretStore())
         if let customURL = customStorageURL {
             self.storageFileURL = customURL
         } else {
@@ -155,6 +171,7 @@ public final class AuraNotchStore: ObservableObject {
         self.aiMessages = defaultAIMessages
 
         loadStateFromDisk()
+        hydrateAndMigrateAPIKey()
         refreshLaunchpadCatalog()
         self.systemStatus = systemMonitor.sampleCurrentStatus()
         self.previousChargingState = systemStatus.isCharging
@@ -627,6 +644,16 @@ public final class AuraNotchStore: ObservableObject {
         case .interactiveScreenshot:
             if let url = URL(string: "shortcuts://run-shortcut?name=Screenshot"), NSWorkspace.shared.open(url) {
                 // Handled via Shortcuts
+            } else if Self.isRunningInAppSandbox {
+                triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: "沙盒环境受限",
+                        subtitle: "App Store 沙盒版请使用 ⌘⇧4 或添加「Screenshot」快捷指令",
+                        sfSymbol: "lock.shield.fill",
+                        accentHex: "#F59E0B"
+                    )
+                )
             } else {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -652,6 +679,18 @@ public final class AuraNotchStore: ObservableObject {
                 )
             }
         case .toggleDesktopIcons:
+            if Self.isRunningInAppSandbox {
+                triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: "沙盒环境暂不支持隐藏桌面图标",
+                        subtitle: "请使用 GitHub 开源直装版或通过 macOS 快捷指令执行",
+                        sfSymbol: "lock.shield.fill",
+                        accentHex: "#F59E0B"
+                    )
+                )
+                return
+            }
             var toggleSuccess = false
             let readProc = Process()
             readProc.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
@@ -715,6 +754,7 @@ public final class AuraNotchStore: ObservableObject {
         let attachments = pendingAIImageAttachments
         pendingAIImageAttachments.removeAll()
 
+        let priorHistory = aiMessages
         let userMsg = AIChatMessage(
             role: .user,
             content: trimmed.isEmpty ? "请分析拖入刘海的图片内容" : trimmed,
@@ -728,17 +768,54 @@ public final class AuraNotchStore: ObservableObject {
         let baseURL = settings.customAIBaseURL
         let customModel = settings.customAIModelName
         let apiKey = settings.aiAPIKey
+        let activeBadge = selectedModel == .customOpenAI
+            ? (customModel.isEmpty ? "Custom-AI" : customModel)
+            : selectedModel.displayName
+
+        let streamingMsgId = UUID()
+        var insertedStreamingBubble = false
 
         Task {
-            let reply = await aiService.generateReply(
+            let reply = await aiService.streamReply(
                 prompt: userMsg.content,
                 attachedImagePaths: attachments,
+                history: priorHistory,
                 model: selectedModel,
                 customBaseURL: baseURL,
                 customModelName: customModel,
-                apiKey: apiKey
+                apiKey: apiKey,
+                onDelta: { [weak self] partialText in
+                    guard let self else { return }
+                    if !insertedStreamingBubble {
+                        insertedStreamingBubble = true
+                        self.aiMessages.append(
+                            AIChatMessage(
+                                id: streamingMsgId,
+                                role: .assistant,
+                                content: partialText,
+                                modelBadge: "\(activeBadge) · 生成中"
+                            )
+                        )
+                    } else if let idx = self.aiMessages.firstIndex(where: { $0.id == streamingMsgId }) {
+                        self.aiMessages[idx].content = partialText
+                    }
+                }
             )
-            self.aiMessages.append(reply)
+
+            if insertedStreamingBubble,
+               let idx = self.aiMessages.firstIndex(where: { $0.id == streamingMsgId }) {
+                self.aiMessages[idx] = AIChatMessage(
+                    id: streamingMsgId,
+                    role: reply.role,
+                    content: reply.content,
+                    modelBadge: reply.modelBadge,
+                    attachedImagePaths: reply.attachedImagePaths,
+                    agentActionProposal: reply.agentActionProposal,
+                    createdAt: reply.createdAt
+                )
+            } else {
+                self.aiMessages.append(reply)
+            }
             self.isAIGenerating = false
         }
     }
@@ -753,17 +830,19 @@ public final class AuraNotchStore: ObservableObject {
         switch proposal.actionType {
         case .createTodos:
             let lines = proposal.payloadText.components(separatedBy: .newlines)
+            var addedCount = 0
             for line in lines {
-                let cleaned = line.replacingOccurrences(of: #"^\d+\.\s*"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+                let cleaned = line.replacingOccurrences(of: #"^\s*(?:[-*•]|\d+[.)、])\s*"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
                 if !cleaned.isEmpty {
                     addTodo(title: cleaned, categoryTag: "AI 规划", priority: .high)
+                    addedCount += 1
                 }
             }
             triggerLiveNotification(
                 LiveNotificationPayload(
                     category: .systemStatus,
                     title: "AI Agent 已执行审批",
-                    subtitle: "3 项规划任务已同步写入待办看板",
+                    subtitle: "\(addedCount) 项规划任务已同步写入待办看板",
                     sfSymbol: "checkmark.seal.fill",
                     accentHex: "#10B981"
                 )
@@ -780,13 +859,17 @@ public final class AuraNotchStore: ObservableObject {
                 )
             )
         case .startPomodoro:
+            let requestedMinutes = Int(proposal.payloadText.trimmingCharacters(in: .whitespacesAndNewlines))
+            if let mins = requestedMinutes, (5...120).contains(mins) {
+                pomodoroConfig.focusMinutes = mins
+            }
             resetPomodoro(to: .focus)
             isPomodoroRunning = true
             triggerLiveNotification(
                 LiveNotificationPayload(
                     category: .pomodoroDone,
                     title: "AI Agent 已开启番茄钟",
-                    subtitle: "25 分钟深度专注倒计时已启动",
+                    subtitle: "\(pomodoroConfig.focusMinutes) 分钟深度专注倒计时已启动",
                     sfSymbol: "flame.fill",
                     accentHex: "#F97316"
                 )
@@ -1094,6 +1177,23 @@ public final class AuraNotchStore: ObservableObject {
         if !bundle.settings.customLyricsLRC.isEmpty {
             musicService.updateCustomLyrics(bundle.settings.customLyricsLRC)
             self.nowPlaying = musicService.track
+        }
+    }
+
+    /// Migrates any legacy plaintext `aiAPIKey` from the JSON state file into macOS Keychain
+    /// and rewrites the JSON immediately so plaintext secrets never remain on disk.
+    private func hydrateAndMigrateAPIKey() {
+        let legacyKey = settings.aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !legacyKey.isEmpty {
+            secretStore.writeSecret(legacyKey, account: AuraNotchSecretAccount.aiAPIKey)
+            writeBundleImmediately()
+            return
+        }
+
+        if let storedKey = secretStore.readSecret(account: AuraNotchSecretAccount.aiAPIKey), !storedKey.isEmpty {
+            isSavingSuppressed = true
+            settings.aiAPIKey = storedKey
+            isSavingSuppressed = false
         }
     }
 

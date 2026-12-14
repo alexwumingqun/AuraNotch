@@ -91,7 +91,7 @@ public struct FloatingAICapsuleView: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.75))
                     }
-                    Text(latestReply.content)
+                    Text(.init(latestReply.content))
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.88))
                         .lineLimit(4)

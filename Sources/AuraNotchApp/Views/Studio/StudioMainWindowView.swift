@@ -651,7 +651,7 @@ public struct StudioMainWindowView: View {
                 HStack(spacing: 12) {
                     TextField("API Base URL (如 https://api.deepseek.com/v1)", text: $store.settings.customAIBaseURL)
                         .textFieldStyle(.roundedBorder)
-                    SecureField("API Key (留空则使用内置离线智脑协作)", text: $store.settings.aiAPIKey)
+                    SecureField("API Key（安全存储于 macOS 钥匙串 Keychain）", text: $store.settings.aiAPIKey)
                         .textFieldStyle(.roundedBorder)
                 }
 

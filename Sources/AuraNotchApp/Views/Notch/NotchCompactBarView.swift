@@ -68,6 +68,8 @@ public struct NotchCompactBarView: View {
                 Text("\(Int(store.weather.temperatureCelsius))°C")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
             case .systemLoad:
                 Image(systemName: "cpu")
@@ -76,6 +78,8 @@ public struct NotchCompactBarView: View {
                 Text("\(store.systemStatus.cpuUsagePercent)%")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
             case .pomodoroStatus:
                 Image(systemName: "flame.fill")
@@ -84,6 +88,8 @@ public struct NotchCompactBarView: View {
                 Text(store.formattedPomodoroTime)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
             case .customSymbol:
                 Image(systemName: store.settings.customSymbolName)
@@ -92,6 +98,8 @@ public struct NotchCompactBarView: View {
                 Text("AuraNotch")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.90))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             if store.isPomodoroRunning && store.settings.leftBadgeStyle != .pomodoroStatus {
@@ -102,6 +110,8 @@ public struct NotchCompactBarView: View {
                     Text(store.formattedPomodoroTime)
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(Color(hex: "#F97316"))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)

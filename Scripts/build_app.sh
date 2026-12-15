@@ -5,12 +5,18 @@ PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
 VERSION="${AURA_VERSION:-1.1.0}"
-BUILD_NUMBER="${AURA_BUILD_NUMBER:-3}"
+BUILD_NUMBER="${AURA_BUILD_NUMBER:-4}"
+UNIVERSAL="${AURA_UNIVERSAL:-0}"
 
-echo "🔨 Building AuraNotch executable..."
-swift build --disable-sandbox -c release
-
-BIN_PATH="$(swift build --disable-sandbox -c release --show-bin-path)/AuraNotch"
+echo "🔨 Building AuraNotch executable (v${VERSION} build ${BUILD_NUMBER})..."
+if [ "$UNIVERSAL" = "1" ]; then
+    echo "🌐 Building Universal Binary (arm64 + x86_64)..."
+    swift build --disable-sandbox -c release --arch arm64 --arch x86_64
+    BIN_PATH="$(swift build --disable-sandbox -c release --arch arm64 --arch x86_64 --show-bin-path)/AuraNotch"
+else
+    swift build --disable-sandbox -c release
+    BIN_PATH="$(swift build --disable-sandbox -c release --show-bin-path)/AuraNotch"
+fi
 APP_BUNDLE="$PROJECT_DIR/build/AuraNotch.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -75,6 +81,12 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>AuraNotch 需要获取当前播放的音乐信息与歌词以在灵动刘海岛内实时呈现。</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>AuraNotch 需要读取 Apple Music / Spotify 播放状态与执行系统快捷指令。</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>AuraNotch 需要读取系统日历中的企业微信/会议日程，以在刘海区域展示下一场会议倒计时与一键入会。</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>AuraNotch 需要读取系统日历中的企业微信/会议日程，以在刘海区域展示下一场会议倒计时与一键入会。</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>AuraNotch 需要监听蓝牙设备连接状态，以在连接 AirPods 或键鼠时展示灵动岛弹窗。</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -91,10 +103,15 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
 EOF
 
 ENTITLEMENTS="${AURA_ENTITLEMENTS:-$PROJECT_DIR/Resources/AuraNotch-Direct.entitlements}"
-if [ -f "$ENTITLEMENTS" ]; then
-    codesign --force --deep --sign - --entitlements "$ENTITLEMENTS" "$APP_BUNDLE" 2>/dev/null || true
-else
-    codesign --force --deep --sign - "$APP_BUNDLE" 2>/dev/null || true
+SIGN_IDENTITY="${AURA_SIGN_IDENTITY:--}"
+SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
+if [ "$SIGN_IDENTITY" != "-" ]; then
+    SIGN_ARGS+=(--options runtime --timestamp)
 fi
+if [ -f "$ENTITLEMENTS" ]; then
+    SIGN_ARGS+=(--entitlements "$ENTITLEMENTS")
+fi
+codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE"
+codesign --verify --strict "$APP_BUNDLE"
 
 echo "✅ Packaged native macOS bundle at: $APP_BUNDLE"

@@ -13,17 +13,26 @@ let package = Package(
     targets: [
         .target(
             name: "AuraNotchCore",
-            path: "Sources/AuraNotchCore"
+            path: "Sources/AuraNotchCore",
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
+            ]
         ),
         .executableTarget(
             name: "AuraNotchApp",
             dependencies: ["AuraNotchCore"],
-            path: "Sources/AuraNotchApp"
+            path: "Sources/AuraNotchApp",
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
+            ]
         ),
         .testTarget(
             name: "AuraNotchCoreTests",
             dependencies: ["AuraNotchCore"],
-            path: "Tests/AuraNotchCoreTests"
+            path: "Tests/AuraNotchCoreTests",
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
+            ]
         )
     ]
 )

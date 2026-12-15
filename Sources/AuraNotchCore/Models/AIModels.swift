@@ -8,6 +8,7 @@ public enum AIModelPreset: String, CaseIterable, Codable, Identifiable, Sendable
     case doubaoSeed = "doubao-seed-1.6"
     case sparkDesk35 = "sparkdesk-v3.5"
     case ernie45 = "ernie-4.5"
+    case openCodeCLI = "opencode-cli"
     case customOpenAI = "custom-openai"
 
     public var id: String { rawValue }
@@ -21,6 +22,7 @@ public enum AIModelPreset: String, CaseIterable, Codable, Identifiable, Sendable
         case .doubaoSeed: return "Doubao-Seed (豆包)"
         case .sparkDesk35: return "SparkDesk-v3.5 (星火)"
         case .ernie45: return "Ernie-4.5 (文心一言)"
+        case .openCodeCLI: return "OpenCode (本机代理)"
         case .customOpenAI: return "自定义 OpenAI 兼容服务"
         }
     }
@@ -33,6 +35,7 @@ public enum AIModelPreset: String, CaseIterable, Codable, Identifiable, Sendable
         case .doubaoSeed: return "https://ark.cn-beijing.volces.com/api/v3"
         case .sparkDesk35: return "https://spark-api-open.xf-yun.com/v1"
         case .ernie45: return "https://qianfan.baidubce.com/v2"
+        case .openCodeCLI: return "local://opencode"
         case .customOpenAI: return "https://api.openai.com/v1"
         }
     }
@@ -46,8 +49,51 @@ public enum AIModelPreset: String, CaseIterable, Codable, Identifiable, Sendable
         case .doubaoSeed: return "#10B981"
         case .sparkDesk35: return "#F59E0B"
         case .ernie45: return "#EC4899"
+        case .openCodeCLI: return "#22C55E"
         case .customOpenAI: return "#14B8A6"
         }
+    }
+}
+
+public struct OpenCodeConfig: Codable, Equatable, Sendable {
+    /// Custom path to `opencode` executable; empty means auto-detect from PATH, nvm, Homebrew, etc.
+    public var executablePath: String
+    /// Working directory for `opencode run`; empty means current user's home directory.
+    public var workingDirectory: String
+    /// Optional model override in `provider/model` format; empty uses OpenCode's default model.
+    public var modelOverride: String
+    /// Optional agent name passed via `--agent`.
+    public var agentName: String
+    /// Keep multi-turn conversation in the same OpenCode session.
+    public var persistSession: Bool
+    /// Pass `--auto` to auto-approve non-denied tool permissions.
+    public var autoApprove: Bool
+
+    public init(
+        executablePath: String = "",
+        workingDirectory: String = "",
+        modelOverride: String = "",
+        agentName: String = "",
+        persistSession: Bool = true,
+        autoApprove: Bool = false
+    ) {
+        self.executablePath = executablePath
+        self.workingDirectory = workingDirectory
+        self.modelOverride = modelOverride
+        self.agentName = agentName
+        self.persistSession = persistSession
+        self.autoApprove = autoApprove
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = OpenCodeConfig()
+        self.executablePath = (try? c.decodeIfPresent(String.self, forKey: .executablePath)) ?? d.executablePath
+        self.workingDirectory = (try? c.decodeIfPresent(String.self, forKey: .workingDirectory)) ?? d.workingDirectory
+        self.modelOverride = (try? c.decodeIfPresent(String.self, forKey: .modelOverride)) ?? d.modelOverride
+        self.agentName = (try? c.decodeIfPresent(String.self, forKey: .agentName)) ?? d.agentName
+        self.persistSession = (try? c.decodeIfPresent(Bool.self, forKey: .persistSession)) ?? d.persistSession
+        self.autoApprove = (try? c.decodeIfPresent(Bool.self, forKey: .autoApprove)) ?? d.autoApprove
     }
 }
 
@@ -83,6 +129,17 @@ public struct AIChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.agentActionProposal = agentActionProposal
         self.createdAt = createdAt
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.role = (try? c.decode(AIChatRole.self, forKey: .role)) ?? .assistant
+        self.content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        self.modelBadge = try c.decodeIfPresent(String.self, forKey: .modelBadge) ?? "AI"
+        self.attachedImagePaths = try c.decodeIfPresent([String].self, forKey: .attachedImagePaths) ?? []
+        self.agentActionProposal = try? c.decodeIfPresent(AIAgentActionProposal.self, forKey: .agentActionProposal)
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
 }
 
 /// Represents an AI Agent action that can be visually approved by the user ("新增AI Agent 可视化、代理审批功能").
@@ -111,5 +168,14 @@ public struct AIAgentActionProposal: Identifiable, Codable, Equatable, Sendable 
         self.title = title
         self.payloadText = payloadText
         self.isApproved = isApproved
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.actionType = (try? c.decode(AgentActionType.self, forKey: .actionType)) ?? .createTodos
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.payloadText = try c.decodeIfPresent(String.self, forKey: .payloadText) ?? ""
+        self.isApproved = try c.decodeIfPresent(Bool.self, forKey: .isApproved)
     }
 }

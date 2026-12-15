@@ -19,7 +19,35 @@ public struct AIAssistantService: Sendable {
     Never output an `auranotch-action` block for ordinary questions.
     """
 
-    public init() {}
+    private static let actionProposalRegex = try? NSRegularExpression(
+        pattern: #"```auranotch-action\s*\n([\s\S]*?)\s*```"#,
+        options: []
+    )
+    public static let maxImageFileSizeBytes: Int64 = 25 * 1024 * 1024
+    public static let maxAttachedImagesCount = 4
+
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    public static func validatedCompletionsURL(from baseURL: String) -> URL? {
+        let trimmed = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard let url = URL(string: "\(trimmed)/chat/completions"),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        if scheme == "https" {
+            return url
+        }
+        if scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1") {
+            return url
+        }
+        return nil
+    }
 
     /// Resizes and JPEG-encodes a local image file into a standard OpenAI Vision `data:image/jpeg;base64,...` URI.
     public static func encodeImageAsDataURL(
@@ -27,8 +55,15 @@ public struct AIAssistantService: Sendable {
         maxDimension: CGFloat = 1280,
         compressionFactor: CGFloat = 0.78
     ) -> String? {
-        guard FileManager.default.fileExists(atPath: path),
-              let imageData = try? Data(contentsOf: URL(fileURLWithPath: path)),
+        guard FileManager.default.fileExists(atPath: path) else {
+            return nil
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+           let fileSize = (attrs[.size] as? NSNumber)?.int64Value,
+           fileSize > maxImageFileSizeBytes {
+            return nil
+        }
+        guard let imageData = try? Data(contentsOf: URL(fileURLWithPath: path)),
               let sourceRep = NSBitmapImageRep(data: imageData) else {
             return nil
         }
@@ -43,25 +78,24 @@ public struct AIAssistantService: Sendable {
 
         let outputRep: NSBitmapImageRep
         if scale < 1.0,
-           let resizedRep = NSBitmapImageRep(
-               bitmapDataPlanes: nil,
-               pixelsWide: targetW,
-               pixelsHigh: targetH,
-               bitsPerSample: 8,
-               samplesPerPixel: 4,
-               hasAlpha: true,
-               isPlanar: false,
-               colorSpaceName: .deviceRGB,
+           let cgImage = sourceRep.cgImage,
+           let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+           let cgContext = CGContext(
+               data: nil,
+               width: targetW,
+               height: targetH,
+               bitsPerComponent: 8,
                bytesPerRow: 0,
-               bitsPerPixel: 0
-           ),
-           let context = NSGraphicsContext(bitmapImageRep: resizedRep) {
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = context
-            context.imageInterpolation = .high
-            sourceRep.draw(in: NSRect(x: 0, y: 0, width: targetW, height: targetH))
-            NSGraphicsContext.restoreGraphicsState()
-            outputRep = resizedRep
+               space: colorSpace,
+               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+           ) {
+            cgContext.interpolationQuality = .high
+            cgContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            if let resizedCG = cgContext.makeImage() {
+                outputRep = NSBitmapImageRep(cgImage: resizedCG)
+            } else {
+                outputRep = sourceRep
+            }
         } else {
             outputRep = sourceRep
         }
@@ -101,7 +135,7 @@ public struct AIAssistantService: Sendable {
             ])
         }
 
-        let encodedImages = attachedImagePaths.compactMap { encodeImageAsDataURL(atPath: $0) }
+        let encodedImages = attachedImagePaths.prefix(maxAttachedImagesCount).compactMap { encodeImageAsDataURL(atPath: $0) }
         if !encodedImages.isEmpty {
             var contentParts: [[String: Any]] = [
                 ["type": "text", "text": prompt]
@@ -141,19 +175,22 @@ public struct AIAssistantService: Sendable {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
               let first = choices.first,
-              let delta = first["delta"] as? [String: Any],
-              let content = delta["content"] as? String,
-              !content.isEmpty else {
+              let delta = first["delta"] as? [String: Any] else {
             return nil
         }
-        return content
+        if let content = delta["content"] as? String, !content.isEmpty {
+            return content
+        }
+        if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty {
+            return reasoning
+        }
+        return nil
     }
 
     /// Extracts a model-emitted structured ```auranotch-action``` proposal block,
     /// stripping the raw JSON fence from the user-visible message text.
     public static func extractAgentProposal(from rawReply: String) -> (cleanedContent: String, proposal: AIAgentActionProposal?) {
-        let pattern = #"```auranotch-action\s*\n([\s\S]*?)\n```"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+        guard let regex = actionProposalRegex,
               let match = regex.firstMatch(in: rawReply, options: [], range: NSRange(rawReply.startIndex..., in: rawReply)),
               let fullRange = Range(match.range, in: rawReply),
               let jsonRange = Range(match.range(at: 1), in: rawReply) else {
@@ -222,7 +259,7 @@ public struct AIAssistantService: Sendable {
         customBaseURL: String,
         customModelName: String,
         apiKey: String,
-        onDelta: @MainActor @escaping (String) -> Void
+        onDelta: @MainActor @Sendable @escaping (String) -> Void
     ) async -> AIChatMessage {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeBadge = model == .customOpenAI
@@ -246,10 +283,10 @@ public struct AIAssistantService: Sendable {
             .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         let modelIdentifier = model == .customOpenAI ? customModelName : model.rawValue
 
-        guard let url = URL(string: "\(baseURL)/chat/completions") else {
+        guard let url = Self.validatedCompletionsURL(from: baseURL) else {
             return AIChatMessage(
                 role: .assistant,
-                content: "⚠️ API Base URL 格式无效：`\(baseURL)`。请检查主控制台中的服务地址设置。",
+                content: "⚠️ API Base URL 无效或不安全：`\(baseURL)`。仅支持 `https://`（本地调试允许 `http://localhost` / `127.0.0.1`）。",
                 modelBadge: "\(activeBadge) · 配置错误"
             )
         }
@@ -279,7 +316,7 @@ public struct AIAssistantService: Sendable {
         request.httpBody = bodyData
 
         do {
-            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else {
                 return AIChatMessage(
                     role: .assistant,
@@ -376,5 +413,325 @@ public struct AIAssistantService: Sendable {
             apiKey: apiKey,
             onDelta: { _ in }
         )
+    }
+
+    // MARK: - Local OpenCode CLI Bridge
+
+    public struct OpenCodeStreamEvent: Equatable, Sendable {
+        public let sessionId: String?
+        public let textDelta: String?
+        public let errorMessage: String?
+
+        public init(sessionId: String? = nil, textDelta: String? = nil, errorMessage: String? = nil) {
+            self.sessionId = sessionId
+            self.textDelta = textDelta
+            self.errorMessage = errorMessage
+        }
+    }
+
+    /// Auto-detects the `opencode` binary across custom config, PATH, nvm, Homebrew, and user local bin folders.
+    public static func resolveOpenCodeExecutable(customPath: String = "") -> String? {
+        let fm = FileManager.default
+        let trimmedCustom = customPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedCustom.isEmpty {
+            let expanded = (trimmedCustom as NSString).expandingTildeInPath
+            if fm.isExecutableFile(atPath: expanded) {
+                return expanded
+            }
+        }
+
+        let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        for dir in envPath.split(separator: ":") {
+            let candidate = "\(dir)/opencode"
+            if fm.isExecutableFile(atPath: candidate) {
+                return candidate
+            }
+        }
+
+        let home = fm.homeDirectoryForCurrentUser.path
+        var candidates: [String] = [
+            "/opt/homebrew/bin/opencode",
+            "/usr/local/bin/opencode",
+            "\(home)/.local/bin/opencode",
+            "\(home)/.opencode/bin/opencode"
+        ]
+
+        // Scan ~/.nvm/versions/node/*/bin/opencode (newest version first)
+        let nvmRoot = "\(home)/.nvm/versions/node"
+        if let versions = try? fm.contentsOfDirectory(atPath: nvmRoot) {
+            for ver in versions.sorted().reversed() {
+                candidates.insert("\(nvmRoot)/\(ver)/bin/opencode", at: 0)
+            }
+        }
+
+        return candidates.first { fm.isExecutableFile(atPath: $0) }
+    }
+
+    /// Parses the line-delimited output of `opencode models` into deduplicated `provider/model` identifiers.
+    public static func parseOpenCodeModelsOutput(_ raw: String) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for line in raw.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  !trimmed.contains(" "),
+                  trimmed.contains("/"),
+                  !trimmed.hasPrefix("http") else {
+                continue
+            }
+            if seen.insert(trimmed).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    /// Queries the local `opencode models` CLI command asynchronously and returns available `provider/model` IDs.
+    public func fetchOpenCodeModels(customPath: String = "") async -> [String] {
+        guard ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil,
+              let execPath = Self.resolveOpenCodeExecutable(customPath: customPath) else {
+            return []
+        }
+
+        return await Task.detached(priority: .userInitiated) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: execPath)
+            proc.arguments = ["models"]
+
+            var env = ProcessInfo.processInfo.environment
+            let binDir = URL(fileURLWithPath: execPath).deletingLastPathComponent().path
+            let existingPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            env["PATH"] = [binDir, "/opt/homebrew/bin", "/usr/local/bin", existingPath].joined(separator: ":")
+            proc.environment = env
+
+            let outPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = Pipe()
+
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                guard proc.terminationStatus == 0 else { return [] }
+                let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+                guard let text = String(data: data, encoding: .utf8) else { return [] }
+                return Self.parseOpenCodeModelsOutput(text)
+            } catch {
+                return []
+            }
+        }.value
+    }
+
+    /// Parses a single NDJSON line emitted by `opencode run --format json`.
+    public static func parseOpenCodeJSONLine(_ line: String) -> OpenCodeStreamEvent? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"),
+              let data = trimmed.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        let sessionId = json["sessionID"] as? String
+        let eventType = (json["type"] as? String) ?? ""
+
+        if eventType == "text",
+           let part = json["part"] as? [String: Any],
+           let text = part["text"] as? String,
+           !text.isEmpty {
+            return OpenCodeStreamEvent(sessionId: sessionId, textDelta: text)
+        }
+
+        if eventType == "error" {
+            let msg = (json["error"] as? String)
+                ?? ((json["error"] as? [String: Any])?["message"] as? String)
+                ?? ((json["part"] as? [String: Any])?["text"] as? String)
+                ?? "OpenCode 执行出错"
+            return OpenCodeStreamEvent(sessionId: sessionId, errorMessage: msg)
+        }
+
+        if let sessionId, !sessionId.isEmpty {
+            return OpenCodeStreamEvent(sessionId: sessionId)
+        }
+        return nil
+    }
+
+    /// Streams a reply from the local `opencode` CLI (`opencode run --format json`), reusing session context and forwarding file attachments.
+    public func streamOpenCodeReply(
+        prompt: String,
+        attachedFilePaths: [String],
+        config: OpenCodeConfig,
+        existingSessionId: String?,
+        onSessionId: @MainActor @Sendable @escaping (String) -> Void,
+        onDelta: @MainActor @Sendable @escaping (String) -> Void
+    ) async -> AIChatMessage {
+        let modelSuffix = config.modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeBadge = modelSuffix.isEmpty ? "OpenCode" : "OpenCode · \(modelSuffix)"
+
+        if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil {
+            return AIChatMessage(
+                role: .assistant,
+                content: "⚠️ 当前运行在 Mac App Store 沙盒环境，无法直接调用本机 `opencode` 命令行。请使用开源直装版 `/Applications/AuraNotch.app` 或切换为云端 API 模型。",
+                modelBadge: "OpenCode · 沙盒受限"
+            )
+        }
+
+        guard let execPath = Self.resolveOpenCodeExecutable(customPath: config.executablePath) else {
+            return AIChatMessage(
+                role: .assistant,
+                content: "⚠️ 未检测到本机 `opencode` 可执行文件。\n\n请在 **AuraNotch 主控制台 → AI 智能协作 → OpenCode 配置** 中手动填写 `opencode` 路径（终端运行 `which opencode` 可查看）。",
+                modelBadge: "OpenCode · 未找到"
+            )
+        }
+
+        var args: [String] = ["run", "--format", "json"]
+        if config.persistSession, let sid = existingSessionId, !sid.isEmpty {
+            args.append(contentsOf: ["--session", sid])
+        } else if !config.persistSession {
+            args.append("--archived")
+        }
+        if !modelSuffix.isEmpty {
+            args.append(contentsOf: ["--model", modelSuffix])
+        }
+        let agent = config.agentName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !agent.isEmpty {
+            args.append(contentsOf: ["--agent", agent])
+        }
+        if config.autoApprove {
+            args.append("--auto")
+        }
+        for path in attachedFilePaths.prefix(Self.maxAttachedImagesCount) {
+            if FileManager.default.fileExists(atPath: path) {
+                args.append(contentsOf: ["-f", path])
+            }
+        }
+        args.append(prompt)
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: execPath)
+        proc.arguments = args
+
+        let trimmedDir = config.workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let workDir = trimmedDir.isEmpty
+            ? FileManager.default.homeDirectoryForCurrentUser.path
+            : (trimmedDir as NSString).expandingTildeInPath
+        if FileManager.default.fileExists(atPath: workDir) {
+            proc.currentDirectoryURL = URL(fileURLWithPath: workDir)
+        }
+
+        var env = ProcessInfo.processInfo.environment
+        let binDir = URL(fileURLWithPath: execPath).deletingLastPathComponent().path
+        let existingPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let extraPaths = [binDir, "/opt/homebrew/bin", "/usr/local/bin", existingPath]
+        env["PATH"] = extraPaths.joined(separator: ":")
+        proc.environment = env
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        proc.standardOutput = stdoutPipe
+        proc.standardError = stderrPipe
+
+        do {
+            try proc.run()
+        } catch {
+            return AIChatMessage(
+                role: .assistant,
+                content: "⚠️ 启动 OpenCode 失败：\(error.localizedDescription)",
+                modelBadge: "OpenCode · 启动失败"
+            )
+        }
+
+        final class ProcessBox: @unchecked Sendable {
+            let process: Process
+            init(_ process: Process) { self.process = process }
+        }
+        let procBox = ProcessBox(proc)
+
+        return await withTaskCancellationHandler {
+            var accumulated = ""
+            var rawFallbackLines: [String] = []
+            var sawJSON = false
+            var lastError: String?
+
+            do {
+                for try await line in stdoutPipe.fileHandleForReading.bytes.lines {
+                    if Task.isCancelled { break }
+                    if let event = Self.parseOpenCodeJSONLine(line) {
+                        sawJSON = true
+                        if let sid = event.sessionId, !sid.isEmpty {
+                            await onSessionId(sid)
+                        }
+                        if let err = event.errorMessage, !err.isEmpty {
+                            lastError = err
+                        }
+                        if let text = event.textDelta, !text.isEmpty {
+                            if !accumulated.isEmpty && !accumulated.hasSuffix("\n") && !text.hasPrefix("\n") {
+                                accumulated += "\n"
+                            }
+                            accumulated += text
+                            let visible = Self.visibleStreamingText(from: accumulated)
+                            if !visible.isEmpty {
+                                await onDelta(visible)
+                            }
+                        }
+                    } else if !sawJSON {
+                        let cleaned = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty {
+                            rawFallbackLines.append(cleaned)
+                        }
+                    }
+                }
+            } catch {
+                // Stream ended or cancelled
+            }
+
+            if procBox.process.isRunning {
+                procBox.process.waitUntilExit()
+            }
+
+            if Task.isCancelled {
+                return AIChatMessage(
+                    role: .assistant,
+                    content: accumulated.isEmpty ? "已取消本次 OpenCode 请求。" : accumulated,
+                    modelBadge: "\(activeBadge) · 已取消"
+                )
+            }
+
+            if let err = lastError {
+                return AIChatMessage(
+                    role: .assistant,
+                    content: "⚠️ OpenCode 返回错误：\(err)",
+                    modelBadge: "\(activeBadge) · 错误"
+                )
+            }
+
+            if accumulated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !rawFallbackLines.isEmpty {
+                accumulated = rawFallbackLines.joined(separator: "\n")
+            }
+
+            let trimmedFull = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedFull.isEmpty {
+                let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let detail = errStr.isEmpty ? "退出码 \(procBox.process.terminationStatus)" : String(errStr.prefix(260))
+                return AIChatMessage(
+                    role: .assistant,
+                    content: "⚠️ OpenCode 未返回文本输出：\(detail)",
+                    modelBadge: "\(activeBadge) · 空响应"
+                )
+            }
+
+            let (cleanedContent, proposal) = Self.extractAgentProposal(from: trimmedFull)
+            let finalText = cleanedContent.isEmpty ? (proposal?.title ?? trimmedFull) : cleanedContent
+            return AIChatMessage(
+                role: .assistant,
+                content: finalText,
+                modelBadge: activeBadge,
+                attachedImagePaths: [],
+                agentActionProposal: proposal
+            )
+        } onCancel: {
+            if procBox.process.isRunning {
+                procBox.process.terminate()
+            }
+        }
     }
 }

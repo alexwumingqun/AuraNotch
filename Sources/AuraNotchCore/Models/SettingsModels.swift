@@ -56,6 +56,64 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+public struct ClipboardHistoryItem: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var text: String
+    public var isPinned: Bool
+    public var copiedAt: Date
+
+    public init(id: UUID = UUID(), text: String, isPinned: Bool = false, copiedAt: Date = Date()) {
+        self.id = id
+        self.text = text
+        self.isPinned = isPinned
+        self.copiedAt = copiedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.copiedAt = try c.decodeIfPresent(Date.self, forKey: .copiedAt) ?? Date()
+    }
+}
+
+public struct UpcomingMeetingEvent: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var startDate: Date
+    public var endDate: Date
+    public var location: String
+    public var meetingURL: String?
+    public var sourceName: String
+
+    public init(
+        id: String,
+        title: String,
+        startDate: Date,
+        endDate: Date,
+        location: String = "",
+        meetingURL: String? = nil,
+        sourceName: String = "日程"
+    ) {
+        self.id = id
+        self.title = title
+        self.startDate = startDate
+        self.endDate = endDate
+        self.location = location
+        self.meetingURL = meetingURL
+        self.sourceName = sourceName
+    }
+
+    public func isOngoing(at now: Date = Date()) -> Bool {
+        startDate <= now && endDate > now
+    }
+
+    public func minutesUntilStart(from now: Date = Date()) -> Int {
+        Int((startDate.timeIntervalSince(now) / 60.0).rounded(.up))
+    }
+}
+
 public struct FileShelfItem: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var filePath: String
@@ -251,8 +309,15 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
     public var enableActiveAppLinkageNotification: Bool
     public var notificationSoundEnabled: Bool
 
-    // Weather
+    // Weather & Third-Party Integrations
     public var weatherCity: String
+    public var didaSync: DidaSyncConfig
+    public var openCode: OpenCodeConfig
+    public var enableClipboardHistory: Bool
+    public var enableHardwareHUD: Bool
+    public var enableBluetoothPopup: Bool
+    public var enableSystemCalendarSync: Bool
+    public var wecomICSURL: String
 
     public init(
         morphology: NotchMorphology = .classicNotch,
@@ -295,7 +360,14 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         enableChargingAnimation: Bool = true,
         enableActiveAppLinkageNotification: Bool = true,
         notificationSoundEnabled: Bool = true,
-        weatherCity: String = "上海"
+        weatherCity: String = "上海",
+        didaSync: DidaSyncConfig = DidaSyncConfig(),
+        openCode: OpenCodeConfig = OpenCodeConfig(),
+        enableClipboardHistory: Bool = true,
+        enableHardwareHUD: Bool = true,
+        enableBluetoothPopup: Bool = true,
+        enableSystemCalendarSync: Bool = false,
+        wecomICSURL: String = ""
     ) {
         self.morphology = morphology
         self.materialStyle = materialStyle
@@ -338,6 +410,13 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.enableActiveAppLinkageNotification = enableActiveAppLinkageNotification
         self.notificationSoundEnabled = notificationSoundEnabled
         self.weatherCity = weatherCity
+        self.didaSync = didaSync
+        self.openCode = openCode
+        self.enableClipboardHistory = enableClipboardHistory
+        self.enableHardwareHUD = enableHardwareHUD
+        self.enableBluetoothPopup = enableBluetoothPopup
+        self.enableSystemCalendarSync = enableSystemCalendarSync
+        self.wecomICSURL = wecomICSURL
     }
 
     enum CodingKeys: String, CodingKey {
@@ -350,53 +429,66 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         case selectedAIModel, customAIBaseURL, customAIModelName, aiAPIKey, enableOption1FloatingCapsule, enableOptionTildeNotchToggle
         case enableHydrationReminder, hydrationIntervalMinutes, enableSedentaryReminder, sedentaryIntervalMinutes
         case enableBedtimeReminder, bedtimeHour, enableChargingAnimation, enableActiveAppLinkageNotification, notificationSoundEnabled
-        case weatherCity
+        case weatherCity, didaSync, openCode
+        case enableClipboardHistory, enableHardwareHUD, enableBluetoothPopup, enableSystemCalendarSync, wecomICSURL
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AuraNotchSettings()
-        self.morphology = try c.decodeIfPresent(NotchMorphology.self, forKey: .morphology) ?? d.morphology
-        self.materialStyle = try c.decodeIfPresent(NotchMaterialStyle.self, forKey: .materialStyle) ?? d.materialStyle
-        self.leftBadgeStyle = try c.decodeIfPresent(CompactLeftBadgeStyle.self, forKey: .leftBadgeStyle) ?? d.leftBadgeStyle
-        self.rightWingMode = try c.decodeIfPresent(CompactRightWingMode.self, forKey: .rightWingMode) ?? d.rightWingMode
-        self.customSymbolName = try c.decodeIfPresent(String.self, forKey: .customSymbolName) ?? d.customSymbolName
-        self.notchPetStyle = try c.decodeIfPresent(NotchPetStyle.self, forKey: .notchPetStyle) ?? d.notchPetStyle
-        self.showPullCordAnimation = try c.decodeIfPresent(Bool.self, forKey: .showPullCordAnimation) ?? d.showPullCordAnimation
-        self.showPinButtonInNotch = try c.decodeIfPresent(Bool.self, forKey: .showPinButtonInNotch) ?? d.showPinButtonInNotch
-        self.hideInFullscreenApps = try c.decodeIfPresent(Bool.self, forKey: .hideInFullscreenApps) ?? d.hideInFullscreenApps
-        self.selectedScreenIndex = max(0, try c.decodeIfPresent(Int.self, forKey: .selectedScreenIndex) ?? d.selectedScreenIndex)
-        self.widthOffset = try c.decodeIfPresent(Double.self, forKey: .widthOffset) ?? d.widthOffset
-        self.heightOffset = try c.decodeIfPresent(Double.self, forKey: .heightOffset) ?? d.heightOffset
-        self.collapseDebounceMs = try c.decodeIfPresent(Int.self, forKey: .collapseDebounceMs) ?? d.collapseDebounceMs
-        self.expandOnHover = try c.decodeIfPresent(Bool.self, forKey: .expandOnHover) ?? d.expandOnHover
-        self.nonActivatingHoverMode = try c.decodeIfPresent(Bool.self, forKey: .nonActivatingHoverMode) ?? d.nonActivatingHoverMode
-        self.enabledCockpitWidgets = try c.decodeIfPresent([CockpitWidgetKind].self, forKey: .enabledCockpitWidgets) ?? d.enabledCockpitWidgets
-        self.adaptiveStretchWidgets = try c.decodeIfPresent(Bool.self, forKey: .adaptiveStretchWidgets) ?? d.adaptiveStretchWidgets
-        self.scratchpadText = try c.decodeIfPresent(String.self, forKey: .scratchpadText) ?? d.scratchpadText
-        self.scratchpadColorTheme = try c.decodeIfPresent(NoteColorTheme.self, forKey: .scratchpadColorTheme) ?? d.scratchpadColorTheme
-        self.scratchpadFontSize = try c.decodeIfPresent(Double.self, forKey: .scratchpadFontSize) ?? d.scratchpadFontSize
-        self.showSongTitleInCompact = try c.decodeIfPresent(Bool.self, forKey: .showSongTitleInCompact) ?? d.showSongTitleInCompact
-        self.showLyricsInCompact = try c.decodeIfPresent(Bool.self, forKey: .showLyricsInCompact) ?? d.showLyricsInCompact
-        self.enableBottomLeftLyricDanmaku = try c.decodeIfPresent(Bool.self, forKey: .enableBottomLeftLyricDanmaku) ?? d.enableBottomLeftLyricDanmaku
-        self.preferredMusicSource = try c.decodeIfPresent(MusicPlayerSource.self, forKey: .preferredMusicSource) ?? d.preferredMusicSource
-        self.customLyricsLRC = try c.decodeIfPresent(String.self, forKey: .customLyricsLRC) ?? d.customLyricsLRC
-        self.selectedAIModel = try c.decodeIfPresent(AIModelPreset.self, forKey: .selectedAIModel) ?? d.selectedAIModel
-        self.customAIBaseURL = try c.decodeIfPresent(String.self, forKey: .customAIBaseURL) ?? d.customAIBaseURL
-        self.customAIModelName = try c.decodeIfPresent(String.self, forKey: .customAIModelName) ?? d.customAIModelName
-        self.aiAPIKey = try c.decodeIfPresent(String.self, forKey: .aiAPIKey) ?? d.aiAPIKey
-        self.enableOption1FloatingCapsule = try c.decodeIfPresent(Bool.self, forKey: .enableOption1FloatingCapsule) ?? d.enableOption1FloatingCapsule
-        self.enableOptionTildeNotchToggle = try c.decodeIfPresent(Bool.self, forKey: .enableOptionTildeNotchToggle) ?? d.enableOptionTildeNotchToggle
-        self.enableHydrationReminder = try c.decodeIfPresent(Bool.self, forKey: .enableHydrationReminder) ?? d.enableHydrationReminder
-        self.hydrationIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .hydrationIntervalMinutes) ?? d.hydrationIntervalMinutes
-        self.enableSedentaryReminder = try c.decodeIfPresent(Bool.self, forKey: .enableSedentaryReminder) ?? d.enableSedentaryReminder
-        self.sedentaryIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .sedentaryIntervalMinutes) ?? d.sedentaryIntervalMinutes
-        self.enableBedtimeReminder = try c.decodeIfPresent(Bool.self, forKey: .enableBedtimeReminder) ?? d.enableBedtimeReminder
-        self.bedtimeHour = try c.decodeIfPresent(Int.self, forKey: .bedtimeHour) ?? d.bedtimeHour
-        self.enableChargingAnimation = try c.decodeIfPresent(Bool.self, forKey: .enableChargingAnimation) ?? d.enableChargingAnimation
-        self.enableActiveAppLinkageNotification = try c.decodeIfPresent(Bool.self, forKey: .enableActiveAppLinkageNotification) ?? d.enableActiveAppLinkageNotification
-        self.notificationSoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationSoundEnabled) ?? d.notificationSoundEnabled
-        self.weatherCity = try c.decodeIfPresent(String.self, forKey: .weatherCity) ?? d.weatherCity
+        self.morphology = (try? c.decodeIfPresent(NotchMorphology.self, forKey: .morphology)) ?? d.morphology
+        self.materialStyle = (try? c.decodeIfPresent(NotchMaterialStyle.self, forKey: .materialStyle)) ?? d.materialStyle
+        self.leftBadgeStyle = (try? c.decodeIfPresent(CompactLeftBadgeStyle.self, forKey: .leftBadgeStyle)) ?? d.leftBadgeStyle
+        self.rightWingMode = (try? c.decodeIfPresent(CompactRightWingMode.self, forKey: .rightWingMode)) ?? d.rightWingMode
+        self.customSymbolName = (try? c.decodeIfPresent(String.self, forKey: .customSymbolName)) ?? d.customSymbolName
+        self.notchPetStyle = (try? c.decodeIfPresent(NotchPetStyle.self, forKey: .notchPetStyle)) ?? d.notchPetStyle
+        self.showPullCordAnimation = (try? c.decodeIfPresent(Bool.self, forKey: .showPullCordAnimation)) ?? d.showPullCordAnimation
+        self.showPinButtonInNotch = (try? c.decodeIfPresent(Bool.self, forKey: .showPinButtonInNotch)) ?? d.showPinButtonInNotch
+        self.hideInFullscreenApps = (try? c.decodeIfPresent(Bool.self, forKey: .hideInFullscreenApps)) ?? d.hideInFullscreenApps
+        self.selectedScreenIndex = max(0, (try? c.decodeIfPresent(Int.self, forKey: .selectedScreenIndex)) ?? d.selectedScreenIndex)
+        self.widthOffset = min(max((try? c.decodeIfPresent(Double.self, forKey: .widthOffset)) ?? d.widthOffset, -300), 300)
+        self.heightOffset = min(max((try? c.decodeIfPresent(Double.self, forKey: .heightOffset)) ?? d.heightOffset, -160), 260)
+        self.collapseDebounceMs = min(max((try? c.decodeIfPresent(Int.self, forKey: .collapseDebounceMs)) ?? d.collapseDebounceMs, 50), 2000)
+        self.expandOnHover = (try? c.decodeIfPresent(Bool.self, forKey: .expandOnHover)) ?? d.expandOnHover
+        self.nonActivatingHoverMode = (try? c.decodeIfPresent(Bool.self, forKey: .nonActivatingHoverMode)) ?? d.nonActivatingHoverMode
+        if let rawWidgets = try? c.decodeIfPresent([String].self, forKey: .enabledCockpitWidgets) {
+            let parsed = rawWidgets.compactMap { CockpitWidgetKind(rawValue: $0) }
+            self.enabledCockpitWidgets = parsed.isEmpty ? d.enabledCockpitWidgets : parsed
+        } else {
+            self.enabledCockpitWidgets = (try? c.decodeIfPresent([CockpitWidgetKind].self, forKey: .enabledCockpitWidgets)) ?? d.enabledCockpitWidgets
+        }
+        self.adaptiveStretchWidgets = (try? c.decodeIfPresent(Bool.self, forKey: .adaptiveStretchWidgets)) ?? d.adaptiveStretchWidgets
+        self.scratchpadText = (try? c.decodeIfPresent(String.self, forKey: .scratchpadText)) ?? d.scratchpadText
+        self.scratchpadColorTheme = (try? c.decodeIfPresent(NoteColorTheme.self, forKey: .scratchpadColorTheme)) ?? d.scratchpadColorTheme
+        self.scratchpadFontSize = min(max((try? c.decodeIfPresent(Double.self, forKey: .scratchpadFontSize)) ?? d.scratchpadFontSize, 10), 28)
+        self.showSongTitleInCompact = (try? c.decodeIfPresent(Bool.self, forKey: .showSongTitleInCompact)) ?? d.showSongTitleInCompact
+        self.showLyricsInCompact = (try? c.decodeIfPresent(Bool.self, forKey: .showLyricsInCompact)) ?? d.showLyricsInCompact
+        self.enableBottomLeftLyricDanmaku = (try? c.decodeIfPresent(Bool.self, forKey: .enableBottomLeftLyricDanmaku)) ?? d.enableBottomLeftLyricDanmaku
+        self.preferredMusicSource = (try? c.decodeIfPresent(MusicPlayerSource.self, forKey: .preferredMusicSource)) ?? d.preferredMusicSource
+        self.customLyricsLRC = (try? c.decodeIfPresent(String.self, forKey: .customLyricsLRC)) ?? d.customLyricsLRC
+        self.selectedAIModel = (try? c.decodeIfPresent(AIModelPreset.self, forKey: .selectedAIModel)) ?? d.selectedAIModel
+        self.customAIBaseURL = (try? c.decodeIfPresent(String.self, forKey: .customAIBaseURL)) ?? d.customAIBaseURL
+        self.customAIModelName = (try? c.decodeIfPresent(String.self, forKey: .customAIModelName)) ?? d.customAIModelName
+        self.aiAPIKey = (try? c.decodeIfPresent(String.self, forKey: .aiAPIKey)) ?? d.aiAPIKey
+        self.enableOption1FloatingCapsule = (try? c.decodeIfPresent(Bool.self, forKey: .enableOption1FloatingCapsule)) ?? d.enableOption1FloatingCapsule
+        self.enableOptionTildeNotchToggle = (try? c.decodeIfPresent(Bool.self, forKey: .enableOptionTildeNotchToggle)) ?? d.enableOptionTildeNotchToggle
+        self.enableHydrationReminder = (try? c.decodeIfPresent(Bool.self, forKey: .enableHydrationReminder)) ?? d.enableHydrationReminder
+        self.hydrationIntervalMinutes = min(max((try? c.decodeIfPresent(Int.self, forKey: .hydrationIntervalMinutes)) ?? d.hydrationIntervalMinutes, 5), 480)
+        self.enableSedentaryReminder = (try? c.decodeIfPresent(Bool.self, forKey: .enableSedentaryReminder)) ?? d.enableSedentaryReminder
+        self.sedentaryIntervalMinutes = min(max((try? c.decodeIfPresent(Int.self, forKey: .sedentaryIntervalMinutes)) ?? d.sedentaryIntervalMinutes, 10), 480)
+        self.enableBedtimeReminder = (try? c.decodeIfPresent(Bool.self, forKey: .enableBedtimeReminder)) ?? d.enableBedtimeReminder
+        self.bedtimeHour = min(max((try? c.decodeIfPresent(Int.self, forKey: .bedtimeHour)) ?? d.bedtimeHour, 0), 23)
+        self.enableChargingAnimation = (try? c.decodeIfPresent(Bool.self, forKey: .enableChargingAnimation)) ?? d.enableChargingAnimation
+        self.enableActiveAppLinkageNotification = (try? c.decodeIfPresent(Bool.self, forKey: .enableActiveAppLinkageNotification)) ?? d.enableActiveAppLinkageNotification
+        self.notificationSoundEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .notificationSoundEnabled)) ?? d.notificationSoundEnabled
+        self.weatherCity = (try? c.decodeIfPresent(String.self, forKey: .weatherCity)) ?? d.weatherCity
+        self.didaSync = (try? c.decodeIfPresent(DidaSyncConfig.self, forKey: .didaSync)) ?? d.didaSync
+        self.openCode = (try? c.decodeIfPresent(OpenCodeConfig.self, forKey: .openCode)) ?? d.openCode
+        self.enableClipboardHistory = (try? c.decodeIfPresent(Bool.self, forKey: .enableClipboardHistory)) ?? d.enableClipboardHistory
+        self.enableHardwareHUD = (try? c.decodeIfPresent(Bool.self, forKey: .enableHardwareHUD)) ?? d.enableHardwareHUD
+        self.enableBluetoothPopup = (try? c.decodeIfPresent(Bool.self, forKey: .enableBluetoothPopup)) ?? d.enableBluetoothPopup
+        self.enableSystemCalendarSync = (try? c.decodeIfPresent(Bool.self, forKey: .enableSystemCalendarSync)) ?? d.enableSystemCalendarSync
+        self.wecomICSURL = (try? c.decodeIfPresent(String.self, forKey: .wecomICSURL)) ?? d.wecomICSURL
     }
 
     /// Encodes all user preferences while intentionally excluding `aiAPIKey`,
@@ -444,6 +536,13 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         try c.encode(enableActiveAppLinkageNotification, forKey: .enableActiveAppLinkageNotification)
         try c.encode(notificationSoundEnabled, forKey: .notificationSoundEnabled)
         try c.encode(weatherCity, forKey: .weatherCity)
+        try c.encode(didaSync, forKey: .didaSync)
+        try c.encode(openCode, forKey: .openCode)
+        try c.encode(enableClipboardHistory, forKey: .enableClipboardHistory)
+        try c.encode(enableHardwareHUD, forKey: .enableHardwareHUD)
+        try c.encode(enableBluetoothPopup, forKey: .enableBluetoothPopup)
+        try c.encode(enableSystemCalendarSync, forKey: .enableSystemCalendarSync)
+        try c.encode(wecomICSURL, forKey: .wecomICSURL)
     }
 }
 
@@ -457,9 +556,10 @@ public struct HotkeyMatcher: Sendable {
         hasOption: Bool,
         hasCommand: Bool,
         hasControl: Bool,
+        hasShift: Bool = false,
         charactersIgnoringModifiers: String?
     ) -> Bool {
-        guard hasOption && !hasCommand && !hasControl else { return false }
+        guard hasOption && !hasCommand && !hasControl && !hasShift else { return false }
         if keyCode == kVK_ANSI_1 { return true }
         if let chars = charactersIgnoringModifiers {
             return chars == "1" || chars == "¡"
@@ -472,9 +572,10 @@ public struct HotkeyMatcher: Sendable {
         hasOption: Bool,
         hasCommand: Bool,
         hasControl: Bool,
+        hasShift: Bool = false,
         charactersIgnoringModifiers: String?
     ) -> Bool {
-        guard hasOption && !hasCommand && !hasControl else { return false }
+        guard hasOption && !hasCommand && !hasControl && !hasShift else { return false }
         if keyCode == kVK_ANSI_Grave { return true }
         if let chars = charactersIgnoringModifiers {
             return chars == "`" || chars == "~" || chars == "±" || chars == "§"

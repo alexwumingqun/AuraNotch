@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import AuraNotchCore
 
 public struct NotchRootView: View {
@@ -115,6 +116,34 @@ public struct NotchRootView: View {
             .onHover { hovering in
                 handleHoverChange(hovering)
             }
+            .onDrop(of: [.fileURL], isTargeted: Binding(
+                get: { false },
+                set: { targeted in
+                    if targeted && !store.isExpanded {
+                        store.activeNotchTab = .shelfTools
+                        store.expandIsland()
+                    }
+                }
+            )) { providers in
+                for provider in providers {
+                    provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                        var resolvedURL: URL?
+                        if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                            resolvedURL = url
+                        } else if let url = item as? URL {
+                            resolvedURL = url
+                        }
+                        if let validURL = resolvedURL {
+                            Task { @MainActor in
+                                store.activeNotchTab = .shelfTools
+                                store.expandIsland()
+                                store.addFilesToShelf(urls: [validURL])
+                            }
+                        }
+                    }
+                }
+                return true
+            }
 
             // Optional Pull-Cord Pendulum Animation ("新增吊绳动画设置")
             if store.settings.showPullCordAnimation {
@@ -130,6 +159,15 @@ public struct NotchRootView: View {
         .animation(.spring(response: 0.30, dampingFraction: 0.83), value: store.activeLiveNotification)
         .animation(.spring(response: 0.30, dampingFraction: 0.83), value: store.activeLiveTask)
         .animation(.easeInOut(duration: 0.18), value: store.activeNotchTab)
+        .onChange(of: store.activeNotchTab) { _, _ in
+            if store.isCameraMirrorActive {
+                store.isCameraMirrorActive = false
+            }
+        }
+        .onDisappear {
+            collapseWorkItem?.cancel()
+            collapseWorkItem = nil
+        }
     }
 
     // MARK: - Row 1: Top Notch Wing Bar (Strictly avoids the center physical camera housing)
@@ -532,8 +570,14 @@ public struct NotchRootView: View {
             let work = DispatchWorkItem {
                 Task { @MainActor in
                     guard !store.isPinnedExpanded else { return }
-                    // Do not collapse if a modal sheet or file panel is currently presented
-                    if NSApp.modalWindow != nil || NSApp.windows.contains(where: { $0.isSheet && $0.isVisible }) {
+                    // Do not collapse if a modal sheet, file panel, or popup NSMenu is currently presented
+                    let hasPopupOrSheet = NSApp.windows.contains { win in
+                        guard win.isVisible else { return false }
+                        if win.isSheet { return true }
+                        let className = NSStringFromClass(type(of: win))
+                        return className.contains("NSMenuWindow") || className.contains("NSPopupMenuWindow") || win.level.rawValue >= NSWindow.Level.popUpMenu.rawValue
+                    }
+                    if NSApp.modalWindow != nil || hasPopupOrSheet {
                         return
                     }
                     store.collapseIslandIfNotPinned()

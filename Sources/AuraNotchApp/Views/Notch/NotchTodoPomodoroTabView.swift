@@ -180,6 +180,26 @@ public struct NotchTodoPomodoroTabView: View {
 
                 Spacer()
 
+                if store.settings.didaSync.enabled {
+                    Button {
+                        Task { await store.syncWithDida(manual: true) }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 9, weight: .bold))
+                            Text(store.isDidaSyncing ? "同步中" : "滴答")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Color(hex: "#38BDF8"))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color(hex: "#38BDF8").opacity(0.18)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isDidaSyncing)
+                    .help("立即同步滴答清单待办")
+                }
+
                 Menu {
                     ForEach(TodoSortOrder.allCases) { order in
                         Button {
@@ -349,6 +369,15 @@ public struct NotchTodoPomodoroTabView: View {
                 Text("🍅\(item.completedPomodoros)/\(item.estimatedPomodoros)")
                     .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6))
+
+                if item.isFromDida {
+                    Text("滴答")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Color(hex: "#38BDF8"))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color(hex: "#38BDF8").opacity(0.18)))
+                }
 
                 Text(item.priority.title)
                     .font(.system(size: 9, weight: .bold))

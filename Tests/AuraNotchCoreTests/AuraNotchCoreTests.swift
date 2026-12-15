@@ -523,5 +523,370 @@ final class AuraNotchCoreTests: XCTestCase {
         motion.tickPet(enabled: true)
         XCTAssertFalse(motion.petMovingRight)
     }
+
+    func testCorruptedStateJSONBackupAndSchemaBackwardCompatibility() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("AuraNotchBackupTest_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Corrupted JSON must be backed up instead of silently discarded
+        let corruptedURL = tempDir.appendingPathComponent("state.json")
+        try Data("{ invalid json !!!".utf8).write(to: corruptedURL)
+        _ = AuraNotchStore(customStorageURL: corruptedURL, startTimers: false)
+        let files = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        XCTAssertTrue(files.contains(where: { $0.contains("corrupted") }), "Corrupted state JSON must be backed up")
+
+        // 2. Partial JSON with unknown enum values & out-of-range numbers must decode safely and clamp
+        let partialJSON = """
+        {
+          "settings": {
+            "morphology": "futureUnknownShape",
+            "enabledCockpitWidgets": ["weatherForecast", "removedLegacyWidget"],
+            "collapseDebounceMs": 99999,
+            "bedtimeHour": 42
+          },
+          "pomodoroConfig": {
+            "focusMinutes": -10,
+            "shortBreakMinutes": 500
+          }
+        }
+        """
+        let partialURL = tempDir.appendingPathComponent("partial.json")
+        try Data(partialJSON.utf8).write(to: partialURL)
+
+        let store = AuraNotchStore(customStorageURL: partialURL, startTimers: false)
+        XCTAssertEqual(store.settings.morphology, .classicNotch)
+        XCTAssertEqual(store.settings.enabledCockpitWidgets, [.weatherForecast])
+        XCTAssertEqual(store.settings.collapseDebounceMs, 2000)
+        XCTAssertEqual(store.settings.bedtimeHour, 23)
+        XCTAssertEqual(store.pomodoroConfig.focusMinutes, 1)
+        XCTAssertEqual(store.pomodoroConfig.shortBreakMinutes, 60)
+    }
+
+    func testKeychainMigrationPreservesDiskSecretWhenWriteFails() throws {
+        struct FailingSecretStore: SecretStorage {
+            func readSecret(account: String) -> String? { nil }
+            func writeSecret(_ value: String, account: String) -> Bool { false }
+            func deleteSecret(account: String) -> Bool { false }
+        }
+
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_fail_keychain_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let legacySecret = "sk-must-not-be-lost-123"
+        let json = """
+        {"settings":{"aiAPIKey":"\(legacySecret)","weatherCity":"上海"}}
+        """
+        try Data(json.utf8).write(to: tempURL)
+
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false, secretStore: FailingSecretStore())
+        XCTAssertEqual(store.settings.aiAPIKey, legacySecret)
+        let onDisk = try String(contentsOf: tempURL, encoding: .utf8)
+        XCTAssertTrue(onDisk.contains(legacySecret), "Legacy key must remain on disk if Keychain write fails")
+    }
+
+    func testURLBridgeSecurityTokenAndPayloadLengthClamping() throws {
+        // 1. Overlong title & NaN percent clamping
+        let longTitle = String(repeating: "A", count: 300)
+        let url = try XCTUnwrap(URL(string: "auranotch://progress?id=t1&title=\(longTitle)&percent=nan"))
+        let cmd = try XCTUnwrap(NotchURLCommandParser.parse(url))
+        guard case .progress(let task) = cmd else {
+            return XCTFail("Expected .progress")
+        }
+        XCTAssertEqual(task.title.count, NotchURLCommandParser.maxTitleLength)
+        XCTAssertNil(task.progress)
+
+        // 2. Ask command without valid bridge token must populate draft instead of auto-spending API quota
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_token_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false, urlBridgeToken: "secret-bridge-token")
+        let initialMsgCount = store.aiMessages.count
+        let untrustedAsk = try XCTUnwrap(URL(string: "auranotch://ask?prompt=Injected%20Prompt"))
+        XCTAssertTrue(store.handleURLCommand(untrustedAsk))
+        XCTAssertEqual(store.pendingAIDraftPrompt, "Injected Prompt")
+        XCTAssertEqual(store.aiMessages.count, initialMsgCount)
+        XCTAssertFalse(store.isAIGenerating)
+    }
+
+    func testAIAssistantURLValidationReasoningContentAndProposalIdempotency() throws {
+        // 1. URL scheme validation
+        XCTAssertNotNil(AIAssistantService.validatedCompletionsURL(from: "https://api.deepseek.com/v1"))
+        XCTAssertNotNil(AIAssistantService.validatedCompletionsURL(from: "http://localhost:11434/v1"))
+        XCTAssertNotNil(AIAssistantService.validatedCompletionsURL(from: "http://127.0.0.1:8080/v1"))
+        XCTAssertNil(AIAssistantService.validatedCompletionsURL(from: "http://evil.example.com/v1"))
+        XCTAssertNil(AIAssistantService.validatedCompletionsURL(from: "file:///etc/passwd"))
+
+        // 2. DeepSeek-R1 reasoning_content SSE delta support
+        XCTAssertEqual(
+            AIAssistantService.parseSSEDeltaLine("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Thinking...\"}}]}"),
+            "Thinking..."
+        )
+
+        // 3. Approving the same proposal twice must be idempotent
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_idemp_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        let msgId = try XCTUnwrap(store.aiMessages.first(where: { $0.agentActionProposal != nil })?.id)
+        store.approveAgentProposal(messageId: msgId)
+        let afterFirstApprove = store.todos.count
+        store.approveAgentProposal(messageId: msgId)
+        XCTAssertEqual(store.todos.count, afterFirstApprove)
+    }
+
+    func testWeatherRollingHourlyForecastDSTProgressAndShiftHotkeyExclusion() throws {
+        // 1. Weather rolling hourly forecast relative to referenceDate (14:00 -> 17:00, 20:00, 23:00)
+        var times: [String] = []
+        var temps: [Double] = []
+        var codes: [Int] = []
+        for h in 0..<24 {
+            times.append(String(format: "2026-06-01T%02d:00", h))
+            temps.append(20.0 + Double(h) * 0.5)
+            codes.append(0)
+        }
+        let payload: [String: Any] = [
+            "current": ["temperature_2m": 25.0, "relative_humidity_2m": 50, "weather_code": 0, "wind_speed_10m": 8.0],
+            "daily": ["temperature_2m_max": [30.0], "temperature_2m_min": [18.0]],
+            "hourly": ["time": times, "temperature_2m": temps, "weather_code": codes]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        var utcCal = Calendar(identifier: .gregorian)
+        utcCal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let refDate = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: 14, minute: 0)))
+        let snap = try XCTUnwrap(WeatherService.parseOpenMeteoJSON(data: data, cityName: "上海", referenceDate: refDate, calendar: utcCal))
+        XCTAssertEqual(snap.hourlyForecast.map(\.hourLabel), ["现在", "17:00", "20:00", "23:00"])
+
+        // 2. DST 23-hour spring-forward day progress accuracy (America/Los_Angeles 2026-03-08)
+        var laCal = Calendar(identifier: .gregorian)
+        laCal.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let dstMidday = try XCTUnwrap(laCal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12, minute: 30)))
+        let startOfDstDay = laCal.startOfDay(for: dstMidday)
+        // Elapsed is 11.5h out of 23h -> exactly 50%
+        XCTAssertEqual(dstMidday.timeIntervalSince(startOfDstDay), 11.5 * 3600, accuracy: 1.0)
+        let dstProgress = TimeProgressCalculator.progress(for: .timeProgressDay, at: dstMidday, calendar: laCal)
+        XCTAssertEqual(dstProgress.fraction, 0.5, accuracy: 0.001)
+
+        // 3. HotkeyMatcher excludes Shift modifier
+        XCTAssertFalse(HotkeyMatcher.matchesOption1(keyCode: 18, hasOption: true, hasCommand: false, hasControl: false, hasShift: true, charactersIgnoringModifiers: "1"))
+        XCTAssertFalse(HotkeyMatcher.matchesOptionTilde(keyCode: 50, hasOption: true, hasCommand: false, hasControl: false, hasShift: true, charactersIgnoringModifiers: "~"))
+    }
+
+    func testDidaTickTickParsingMergeOAuthAndKeychainIsolation() throws {
+        // 1. Priority & Date round-trip mapping
+        XCTAssertEqual(DidaTickTickSyncService.priorityFromDida(5), .urgent)
+        XCTAssertEqual(DidaTickTickSyncService.priorityFromDida(3), .high)
+        XCTAssertEqual(DidaTickTickSyncService.priorityFromDida(1), .medium)
+        XCTAssertEqual(DidaTickTickSyncService.priorityFromDida(0), .low)
+        XCTAssertEqual(DidaTickTickSyncService.didaPriority(from: .urgent), 5)
+        XCTAssertNotNil(DidaTickTickSyncService.parseDidaDate("2026-12-14T10:30:00.000+0000"))
+        XCTAssertNotNil(DidaTickTickSyncService.parseDidaDate("2026-12-14T10:30:00Z"))
+
+        // 2. Parse project data JSON (skips status == 2 completed tasks)
+        let projectJSON = """
+        {
+          "tasks": [
+            {"id": "t1", "projectId": "p1", "title": "提交周报", "content": "含数据复盘", "priority": 5, "status": 0, "dueDate": "2026-12-15T08:00:00+0000"},
+            {"id": "t2", "projectId": "p1", "title": "已完成任务", "priority": 1, "status": 2}
+          ]
+        }
+        """
+        let parsed = DidaTickTickSyncService.parseProjectDataJSON(
+            data: Data(projectJSON.utf8),
+            fallbackProjectId: "p1",
+            projectName: "工作清单"
+        )
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertEqual(parsed[0].title, "提交周报")
+        XCTAssertEqual(parsed[0].priority, .urgent)
+        XCTAssertEqual(parsed[0].categoryTag, "工作清单")
+        XCTAssertTrue(parsed[0].isFromDida)
+
+        // 3. Merge preserves local todos, local pomodoro counts & inProgress state, and removes stale remote tasks
+        let localOnly = TodoItem(title: "纯本地灵感")
+        let existingDida = TodoItem(
+            title: "旧标题",
+            status: .inProgress,
+            completedPomodoros: 3,
+            externalSource: .dida365,
+            externalTaskId: "t1",
+            externalProjectId: "p1"
+        )
+        let staleDida = TodoItem(
+            title: "远端已删除",
+            externalSource: .dida365,
+            externalTaskId: "t_deleted",
+            externalProjectId: "p1"
+        )
+        let completedDidaToday = TodoItem(
+            title: "今天刚完成的滴答任务",
+            status: .completed,
+            completedAt: Date(),
+            externalSource: .dida365,
+            externalTaskId: "t_done_today",
+            externalProjectId: "p1"
+        )
+        let merged = DidaTickTickSyncService.mergeRemoteTasks(parsed, into: [existingDida, staleDida, completedDidaToday, localOnly])
+        XCTAssertEqual(merged.count, 3)
+        let updatedDida = try XCTUnwrap(merged.first(where: { $0.externalTaskId == "t1" }))
+        XCTAssertEqual(updatedDida.id, existingDida.id)
+        XCTAssertEqual(updatedDida.title, "提交周报")
+        XCTAssertEqual(updatedDida.completedPomodoros, 3)
+        XCTAssertEqual(updatedDida.status, .inProgress)
+        XCTAssertTrue(merged.contains(where: { $0.id == localOnly.id }))
+        XCTAssertTrue(merged.contains(where: { $0.externalTaskId == "t_done_today" && $0.status == .completed }))
+
+        // 3b. Recurring task completed today must stay completed during same-day sync even if remote still lists it as status=0
+        let recurringCompletedToday = TodoItem(
+            title: "每日打卡",
+            status: .completed,
+            completedAt: Date(),
+            externalSource: .dida365,
+            externalTaskId: "t1",
+            externalProjectId: "p1"
+        )
+        let mergedRecurring = DidaTickTickSyncService.mergeRemoteTasks(parsed, into: [recurringCompletedToday])
+        XCTAssertEqual(mergedRecurring.first?.status, .completed)
+
+        // 4. OAuth authorize URL, loopback HTTP request line & callback URL parsing
+        let authURL = try XCTUnwrap(
+            DidaTickTickSyncService.buildOAuthAuthorizeURL(region: .china, clientId: "cid_123", state: "st_abc")
+        )
+        XCTAssertTrue(authURL.absoluteString.hasPrefix("https://dida365.com/oauth/authorize"))
+        XCTAssertTrue(authURL.absoluteString.contains("127.0.0.1"))
+        let httpParsed = try XCTUnwrap(
+            DidaOAuthLoopbackServer.parseHTTPRequestLine("GET /callback?code=loop_code_777&state=st_abc HTTP/1.1\r\nHost: 127.0.0.1:18765\r\n\r\n")
+        )
+        XCTAssertEqual(httpParsed.code, "loop_code_777")
+        XCTAssertEqual(httpParsed.state, "st_abc")
+        let callbackURL = try XCTUnwrap(URL(string: "auranotch://oauth/dida?code=auth_code_999&state=st_abc"))
+        XCTAssertEqual(NotchURLCommandParser.parse(callbackURL), .didaOAuthCallback(code: "auth_code_999", state: "st_abc"))
+
+        // 5. Dida secrets stay exclusively in SecretStorage and config persists to disk
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_dida_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let secretStore = InMemorySecretStore()
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false, secretStore: secretStore)
+        store.settings.didaSync.enabled = true
+        store.settings.didaSync.region = .international
+        store.settings.didaSync.syncIntervalMinutes = 10
+        store.didaAccessToken = "dida_super_secret_token_xyz"
+        store.didaClientSecret = "dida_client_secret_abc"
+        store.saveStateToDisk(immediate: true)
+
+        let diskJSON = try String(contentsOf: tempURL, encoding: .utf8)
+        XCTAssertFalse(diskJSON.contains("dida_super_secret_token_xyz"))
+        XCTAssertFalse(diskJSON.contains("dida_client_secret_abc"))
+        XCTAssertEqual(secretStore.readSecret(account: AuraNotchSecretAccount.didaAccessToken), "dida_super_secret_token_xyz")
+
+        let reloaded = AuraNotchStore(customStorageURL: tempURL, startTimers: false, secretStore: secretStore)
+        XCTAssertTrue(reloaded.settings.didaSync.enabled)
+        XCTAssertEqual(reloaded.settings.didaSync.region, .international)
+        XCTAssertEqual(reloaded.settings.didaSync.syncIntervalMinutes, 10)
+        XCTAssertEqual(reloaded.didaAccessToken, "dida_super_secret_token_xyz")
+        XCTAssertEqual(reloaded.didaClientSecret, "dida_client_secret_abc")
+    }
+
+    func testOpenCodeJSONStreamParsingAndConfigPersistence() throws {
+        // 1. Parse step_start, text, and error NDJSON lines
+        let stepStart = """
+        {"type":"step_start","sessionID":"ses_test_001","part":{"type":"step-start"}}
+        """
+        let textEvent = """
+        {"type":"text","sessionID":"ses_test_001","part":{"type":"text","text":"Hello from OpenCode"}}
+        """
+        let errEvent = """
+        {"type":"error","sessionID":"ses_test_001","error":{"message":"Model unavailable"}}
+        """
+
+        let parsedStart = try XCTUnwrap(AIAssistantService.parseOpenCodeJSONLine(stepStart))
+        XCTAssertEqual(parsedStart.sessionId, "ses_test_001")
+        XCTAssertNil(parsedStart.textDelta)
+
+        let parsedText = try XCTUnwrap(AIAssistantService.parseOpenCodeJSONLine(textEvent))
+        XCTAssertEqual(parsedText.sessionId, "ses_test_001")
+        XCTAssertEqual(parsedText.textDelta, "Hello from OpenCode")
+
+        let parsedErr = try XCTUnwrap(AIAssistantService.parseOpenCodeJSONLine(errEvent))
+        XCTAssertEqual(parsedErr.errorMessage, "Model unavailable")
+
+        XCTAssertNil(AIAssistantService.parseOpenCodeJSONLine("plain log line"))
+
+        // 2. OpenCodeConfig persistence & model preset selection
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_opencode_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        store.settings.selectedAIModel = .openCodeCLI
+        store.settings.openCode.modelOverride = "anthropic/claude-sonnet-4"
+        store.settings.openCode.autoApprove = true
+        store.saveStateToDisk(immediate: true)
+
+        let reloaded = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        XCTAssertEqual(reloaded.settings.selectedAIModel, .openCodeCLI)
+        XCTAssertEqual(reloaded.settings.openCode.modelOverride, "anthropic/claude-sonnet-4")
+        XCTAssertTrue(reloaded.settings.openCode.autoApprove)
+
+        // 3. Parse `opencode models` output (deduplicated, skips log/blank/URL lines)
+        let rawModels = """
+        opencode/claude-sonnet-5-5
+        amd/DeepSeek-V4.1-Flash
+        opencode/claude-sonnet-5-5
+        https://ignored.example.com/model
+        some warning line with spaces
+        opencode/gpt-5.5
+        """
+        let parsedModels = AIAssistantService.parseOpenCodeModelsOutput(rawModels)
+        XCTAssertEqual(parsedModels, ["opencode/claude-sonnet-5-5", "amd/DeepSeek-V4.1-Flash", "opencode/gpt-5.5"])
+    }
+
+    func testClipboardHistoryBluetoothSymbolsAndWeComICSMeetingParsing() throws {
+        // 1. Clipboard history deduplication, pinning, clear-unpinned & persistence
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_clip_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        store.recordClipboardText("First snippet")
+        store.recordClipboardText("Second snippet")
+        store.recordClipboardText("First snippet") // deduplicate and move to top
+        XCTAssertEqual(store.clipboardHistory.count, 2)
+        XCTAssertEqual(store.clipboardHistory.first?.text, "First snippet")
+
+        let pinnedId = try XCTUnwrap(store.clipboardHistory.first?.id)
+        store.togglePinClipboardItem(pinnedId)
+        store.clearClipboardHistory()
+        XCTAssertEqual(store.clipboardHistory.count, 1)
+        XCTAssertEqual(store.clipboardHistory.first?.id, pinnedId)
+
+        // 2. Bluetooth device symbol inference
+        XCTAssertEqual(BluetoothDeviceEvent.inferSymbol(for: "AirPods Pro 2"), "airpodspro")
+        XCTAssertEqual(BluetoothDeviceEvent.inferSymbol(for: "Magic Keyboard"), "keyboard")
+        XCTAssertEqual(BluetoothDeviceEvent.inferSymbol(for: "MX Master 3S Mouse"), "computermouse")
+
+        // 3. WeCom ICS parsing with folded lines & meeting URL extraction
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 9, minute: 0)))
+        let ics = """
+        BEGIN:VCALENDAR
+        BEGIN:VEVENT
+        UID:wecom-001
+        SUMMARY:架构评审\\, Q4复盘
+        DTSTART:20261215T093000Z
+        DTEND:20261215T103000Z
+        DESCRIPTION:请点击加入企业微信会议 https://meeting.tencent.com/dm/
+         abc123456 准时参会
+        END:VEVENT
+        BEGIN:VEVENT
+        UID:wecom-past
+        SUMMARY:已结束会议
+        DTSTART:20261215T070000Z
+        DTEND:20261215T080000Z
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let events = CalendarMeetingService.parseICSEvents(ics, now: now, sourceName: "企业微信")
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events[0].title, "架构评审, Q4复盘")
+        XCTAssertEqual(events[0].meetingURL, "https://meeting.tencent.com/dm/abc123456")
+        XCTAssertEqual(events[0].minutesUntilStart(from: now), 30)
+    }
 }
 

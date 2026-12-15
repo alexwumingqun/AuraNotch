@@ -75,14 +75,19 @@ public final class NotchWindowController {
     private let onOpenStudio: () -> Void
     private var panel: NotchIslandPanel?
     private var hostingView: NotchPassThroughHostingView<NotchRootView>?
+    private var lastAppliedGeometry: ScreenNotchGeometry?
     private var cancellables = Set<AnyCancellable>()
-    private var collapseResizeWorkItem: DispatchWorkItem?
+    nonisolated(unsafe) private var collapseResizeWorkItem: DispatchWorkItem?
 
     public init(store: AuraNotchStore, onOpenStudio: @escaping () -> Void) {
         self.store = store
         self.onOpenStudio = onOpenStudio
         setupPanel()
         bindStoreChanges()
+    }
+
+    deinit {
+        collapseResizeWorkItem?.cancel()
     }
 
     public func targetScreen() -> NSScreen? {
@@ -136,6 +141,7 @@ public final class NotchWindowController {
 
         self.panel = notchPanel
         self.hostingView = host
+        self.lastAppliedGeometry = geom
     }
 
     private func applyPanelBehaviorSettings(to panel: NotchIslandPanel) {
@@ -194,11 +200,14 @@ public final class NotchWindowController {
         hostingView.isCollapsedMode = !isExpanded && !hasAlert
         hostingView.compactBarHeight = CGFloat(geom.compactHeight)
         hostingView.showPullCord = store.settings.showPullCordAnimation
-        hostingView.rootView = NotchRootView(
-            store: store,
-            geometry: geom,
-            onOpenStudioWindow: onOpenStudio
-        )
+        if lastAppliedGeometry != geom {
+            lastAppliedGeometry = geom
+            hostingView.rootView = NotchRootView(
+                store: store,
+                geometry: geom,
+                onOpenStudioWindow: onOpenStudio
+            )
+        }
 
         if isExpanded || hasAlert {
             // Immediately expand panel bounding box so SwiftUI spring animation has full room

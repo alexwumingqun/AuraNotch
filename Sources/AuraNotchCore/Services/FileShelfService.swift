@@ -17,7 +17,7 @@ public enum ImageConvertFormat: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public struct FileShelfService {
+public struct FileShelfService: Sendable {
     public init() {}
 
     public static func makeShelfItem(from url: URL) -> FileShelfItem? {
@@ -102,7 +102,14 @@ public struct FileShelfService {
         try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
-        let destURL = targetDir.appendingPathComponent("\(baseName)_auranotch.\(format.fileExtension)")
+        var destURL = targetDir.appendingPathComponent("\(baseName)_auranotch.\(format.fileExtension)")
+        if FileManager.default.fileExists(atPath: destURL.path) {
+            var suffix = 2
+            while FileManager.default.fileExists(atPath: destURL.path) {
+                destURL = targetDir.appendingPathComponent("\(baseName)_auranotch_\(suffix).\(format.fileExtension)")
+                suffix += 1
+            }
+        }
         do {
             try validData.write(to: destURL, options: .atomic)
             return makeShelfItem(from: destURL)
@@ -155,9 +162,13 @@ public struct FileShelfService {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
                 proc.arguments = ["-c", "-k", "--sequesterRsrc", stagingDir.path, zipURL.path]
-                try? proc.run()
-                proc.waitUntilExit()
-                archiveSuccess = (proc.terminationStatus == 0)
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    archiveSuccess = (proc.terminationStatus == 0)
+                } catch {
+                    archiveSuccess = false
+                }
             }
 
             try? fm.removeItem(at: stagingDir)

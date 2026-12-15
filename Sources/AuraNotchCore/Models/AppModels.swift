@@ -24,7 +24,7 @@ public enum NotchTab: String, CaseIterable, Codable, Identifiable, Sendable {
     public var iconName: String {
         switch self {
         case .cockpit: return "square.grid.2x2.fill"
-        case .todoPomodoro: return "Checkmark.circle.badge.clock" // fallback handled in UI
+        case .todoPomodoro: return "checkmark.circle.badge.clock"
         case .music: return "waveform.badge.music"
         case .shelfTools: return "tray.and.arrow.down.fill"
         case .launchpad: return "square.grid.3x3.fill"
@@ -364,20 +364,30 @@ public struct ScreenNotchGeometry: Equatable, Sendable {
 }
 
 /// Time progress calculator for the compact left badge (Day / Week / Year progress).
-public struct TimeProgressCalculator {
+public struct TimeProgressCalculator: Sendable {
+    private static func dayLengthSeconds(for startOfDay: Date, calendar: Calendar) -> TimeInterval {
+        if let nextDay = calendar.date(byAdding: .day, value: 1, to: startOfDay) {
+            let delta = nextDay.timeIntervalSince(startOfDay)
+            if delta > 0 { return delta }
+        }
+        return 86400.0
+    }
+
     public static func progress(for style: CompactLeftBadgeStyle, at date: Date = Date(), calendar: Calendar = .current) -> (fraction: Double, label: String) {
         switch style {
         case .timeProgressDay:
             let startOfDay = calendar.startOfDay(for: date)
+            let dayLen = dayLengthSeconds(for: startOfDay, calendar: calendar)
             let elapsed = date.timeIntervalSince(startOfDay)
-            let fraction = min(max(elapsed / 86400.0, 0.0), 1.0)
+            let fraction = min(max(elapsed / dayLen, 0.0), 1.0)
             return (fraction, "日 \(Int((fraction * 100).rounded()))%")
         case .timeProgressWeek:
             let weekday = calendar.component(.weekday, from: date)
             // Normalize Monday=1...Sunday=7
             let dayIndex = (weekday + 5) % 7
             let startOfDay = calendar.startOfDay(for: date)
-            let dayFraction = min(max(date.timeIntervalSince(startOfDay) / 86400.0, 0.0), 1.0)
+            let dayLen = dayLengthSeconds(for: startOfDay, calendar: calendar)
+            let dayFraction = min(max(date.timeIntervalSince(startOfDay) / dayLen, 0.0), 1.0)
             let fraction = min(max((Double(dayIndex) + dayFraction) / 7.0, 0.0), 1.0)
             return (fraction, "周 \(Int((fraction * 100).rounded()))%")
         case .timeProgressYear:

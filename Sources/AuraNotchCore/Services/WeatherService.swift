@@ -33,7 +33,11 @@ public struct WeatherService: Sendable {
         CityCoordinate(name: "旧金山", latitude: 37.7749, longitude: -122.4194)
     ]
 
-    public init() {}
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
 
     public static func resolvePresetOrCleanedCity(_ rawCity: String) -> (displayName: String, coordinate: CityCoordinate?) {
         let trimmed = rawCity.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,7 +74,7 @@ public struct WeatherService: Sendable {
         request.timeoutInterval = 5.0
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return fallbackSnapshot(for: targetName)
             }
@@ -85,14 +89,20 @@ public struct WeatherService: Sendable {
     }
 
     private func geocodeCity(_ name: String) async -> CityCoordinate? {
-        guard let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=1&language=zh&format=json") else {
+        var components = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")
+        components?.queryItems = [
+            URLQueryItem(name: "name", value: name),
+            URLQueryItem(name: "count", value: "1"),
+            URLQueryItem(name: "language", value: "zh"),
+            URLQueryItem(name: "format", value: "json")
+        ]
+        guard let url = components?.url else {
             return nil
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 4.0
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
                   let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let results = root["results"] as? [[String: Any]],
@@ -107,7 +117,7 @@ public struct WeatherService: Sendable {
         }
     }
 
-    public static func parseOpenMeteoJSON(data: Data, cityName: String) -> WeatherSnapshot? {
+    public static func parseOpenMeteoJSON(data: Data, cityName: String, referenceDate: Date = Date(), calendar: Calendar = .current) -> WeatherSnapshot? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let current = root["current"] as? [String: Any],
               let temp = current["temperature_2m"] as? Double else {
@@ -139,8 +149,21 @@ public struct WeatherService: Sendable {
            let times = hourly["time"] as? [String],
            let temps = hourly["temperature_2m"] as? [Double],
            let codes = hourly["weather_code"] as? [Int] {
-            let indices = [9, 12, 15, 18, 21].filter { $0 < times.count && $0 < temps.count && $0 < codes.count }
-            for idx in indices.prefix(3) {
+            let maxCount = min(times.count, temps.count, codes.count)
+            let currentHour = calendar.component(.hour, from: referenceDate)
+            let upcoming = [currentHour + 3, currentHour + 6, currentHour + 9].filter { $0 >= 0 && $0 < maxCount }
+            let selectedIndices: [Int]
+            if upcoming.count >= 3 {
+                selectedIndices = upcoming
+            } else {
+                let fallbackSlots = [9, 12, 15, 18, 21].filter { $0 < maxCount }
+                var merged = upcoming
+                for slot in fallbackSlots where !merged.contains(slot) && merged.count < 3 {
+                    merged.append(slot)
+                }
+                selectedIndices = merged
+            }
+            for idx in selectedIndices.prefix(3) {
                 let timeStr = times[idx]
                 let label = String(timeStr.suffix(5))
                 let (_, icon) = mapWMOWeatherCode(codes[idx])

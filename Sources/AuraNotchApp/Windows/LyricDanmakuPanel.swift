@@ -71,8 +71,20 @@ public final class LyricDanmakuController {
         bindState()
     }
 
+    private func targetVisibleFrame() -> NSRect {
+        let screens = NSScreen.screens
+        let screen: NSScreen?
+        if !screens.isEmpty {
+            let idx = min(max(0, store.settings.selectedScreenIndex), screens.count - 1)
+            screen = screens[idx]
+        } else {
+            screen = NSScreen.main
+        }
+        return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1512, height: 900)
+    }
+
     private func setupDanmakuPanel() {
-        let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1512, height: 900)
+        let screenFrame = targetVisibleFrame()
         let rect = NSRect(x: screenFrame.minX + 24, y: screenFrame.minY + 24, width: 420, height: 58)
 
         let p = NSPanel(
@@ -83,29 +95,55 @@ public final class LyricDanmakuController {
         )
         p.isFloatingPanel = true
         p.level = .floating
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
         p.ignoresMouseEvents = true
+        applyFullscreenBehavior(to: p)
 
-        let host = NSHostingView(rootView: BottomLeftLyricDanmakuView(store: store))
-        p.contentView = host
         self.panel = p
+    }
+
+    private func applyFullscreenBehavior(to panel: NSPanel) {
+        if store.settings.hideInFullscreenApps {
+            panel.collectionBehavior = [.canJoinAllSpaces, .stationary]
+        } else {
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        }
+    }
+
+    private func repositionPanel() {
+        guard let panel else { return }
+        let screenFrame = targetVisibleFrame()
+        let rect = NSRect(x: screenFrame.minX + 24, y: screenFrame.minY + 24, width: 420, height: 58)
+        panel.setFrame(rect, display: true)
     }
 
     private func bindState() {
         store.$settings
-            .map(\.enableBottomLeftLyricDanmaku)
-            .removeDuplicates()
+            .map { ($0.enableBottomLeftLyricDanmaku, $0.hideInFullscreenApps, $0.selectedScreenIndex) }
+            .removeDuplicates { $0 == $1 }
             .receive(on: RunLoop.main)
-            .sink { [weak self] enabled in
+            .sink { [weak self] enabled, _, _ in
                 guard let self, let panel = self.panel else { return }
+                self.applyFullscreenBehavior(to: panel)
+                self.repositionPanel()
                 if enabled {
+                    if panel.contentView == nil {
+                        panel.contentView = NSHostingView(rootView: BottomLeftLyricDanmakuView(store: self.store))
+                    }
                     panel.orderFrontRegardless()
                 } else {
                     panel.orderOut(nil)
+                    panel.contentView = nil
                 }
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.repositionPanel()
             }
             .store(in: &cancellables)
     }

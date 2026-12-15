@@ -140,24 +140,29 @@ public final class MusicNowPlayingService {
                         await MainActor.run {
                             guard let self else { return }
                             self.isPollingExternalApp = false
-                            guard var externalTrack = polled, !self.synth.isRunning else { return }
-                            let cacheKey = "\(externalTrack.artist):::\(externalTrack.title)"
-                            if let customLyrics = self.customLyricsOverride, !customLyrics.isEmpty {
-                                externalTrack.lyrics = customLyrics
-                            } else if let cached = self.lyricsCache[cacheKey], !cached.isEmpty {
-                                externalTrack.lyrics = cached
-                            } else {
-                                self.fetchOnlineLyricsIfNeeded(title: externalTrack.title, artist: externalTrack.artist, cacheKey: cacheKey)
+                            guard !self.synth.isRunning else { return }
+                            if var externalTrack = polled {
+                                let cacheKey = "\(externalTrack.artist):::\(externalTrack.title)"
+                                if let customLyrics = self.customLyricsOverride, !customLyrics.isEmpty {
+                                    externalTrack.lyrics = customLyrics
+                                } else if let cached = self.lyricsCache[cacheKey], !cached.isEmpty {
+                                    externalTrack.lyrics = cached
+                                } else {
+                                    self.fetchOnlineLyricsIfNeeded(title: externalTrack.title, artist: externalTrack.artist, cacheKey: cacheKey)
+                                }
+                                self.track = externalTrack
+                                onExternalTrackUpdate?(externalTrack)
+                            } else if self.track.isPlaying && (self.track.sourceName == "Apple Music" || self.track.sourceName == "Spotify") {
+                                self.track.isPlaying = false
+                                onExternalTrackUpdate?(self.track)
                             }
-                            self.track = externalTrack
-                            onExternalTrackUpdate?(externalTrack)
                         }
                     }
                 }
             }
         }
 
-        if let customLyrics = customLyricsOverride, !customLyrics.isEmpty {
+        if let customLyrics = customLyricsOverride, !customLyrics.isEmpty, track.lyrics != customLyrics {
             track.lyrics = customLyrics
         }
 
@@ -173,12 +178,17 @@ public final class MusicNowPlayingService {
         guard !inflightLyricsQueries.contains(cacheKey) else { return }
         inflightLyricsQueries.insert(cacheKey)
 
-        Task {
+        Task { [weak self] in
             let fetchedLRC = await Self.requestLyricsFromLRCLIB(title: title, artist: artist)
             await MainActor.run {
+                guard let self else { return }
+                defer { self.inflightLyricsQueries.remove(cacheKey) }
                 if let rawLRC = fetchedLRC, !rawLRC.isEmpty {
                     let parsed = LRCParser.parse(rawLRC)
                     if !parsed.isEmpty {
+                        if self.lyricsCache.count >= 64, let firstKey = self.lyricsCache.keys.first {
+                            self.lyricsCache.removeValue(forKey: firstKey)
+                        }
                         self.lyricsCache[cacheKey] = parsed
                         if self.track.title == title && self.track.artist == artist && self.customLyricsOverride == nil {
                             self.track.lyrics = parsed

@@ -1,5 +1,5 @@
 import SwiftUI
-import AVFoundation
+@preconcurrency import AVFoundation
 import AppKit
 
 public struct CameraPreviewNSView: NSViewRepresentable {
@@ -31,9 +31,22 @@ public final class CameraMirrorController: ObservableObject {
     @Published public var statusMessage: String = "准备就绪"
     @Published public var ringLightIndex: Int = 0
 
+    private let sessionQueue = DispatchQueue(label: "com.auranotch.camera.session", qos: .userInitiated)
+    private var isActive = false
+
     public init() {}
 
+    deinit {
+        let captureSession = session
+        sessionQueue.async {
+            if captureSession.isRunning {
+                captureSession.stopRunning()
+            }
+        }
+    }
+
     public func startMirror() {
+        isActive = true
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         switch status {
         case .authorized:
@@ -41,10 +54,11 @@ public final class CameraMirrorController: ObservableObject {
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 Task { @MainActor in
+                    guard let self, self.isActive else { return }
                     if granted {
-                        self?.configureAndRunSession()
+                        self.configureAndRunSession()
                     } else {
-                        self?.statusMessage = "未授予摄像头权限 · 已启用虚拟柔光镜面预览"
+                        self.statusMessage = "未授予摄像头权限 · 已启用虚拟柔光镜面预览"
                     }
                 }
             }
@@ -54,33 +68,60 @@ public final class CameraMirrorController: ObservableObject {
     }
 
     public func stopMirror() {
-        if session.isRunning {
-            session.stopRunning()
-        }
+        isActive = false
         isSessionRunning = false
+        let captureSession = session
+        sessionQueue.async {
+            if captureSession.isRunning {
+                captureSession.stopRunning()
+            }
+        }
     }
 
     private func configureAndRunSession() {
-        guard !session.isRunning else {
-            isSessionRunning = true
-            return
-        }
-        session.beginConfiguration()
-        session.sessionPreset = .medium
-        session.inputs.forEach { session.removeInput($0) }
+        let captureSession = session
+        sessionQueue.async { [weak self] in
+            if captureSession.isRunning {
+                Task { @MainActor [weak self] in
+                    guard let self, self.isActive else { return }
+                    self.isSessionRunning = true
+                }
+                return
+            }
 
-        if let device = AVCaptureDevice.default(for: .video),
-           let input = try? AVCaptureDeviceInput(device: device),
-           session.canAddInput(input) {
-            session.addInput(input)
-            session.commitConfiguration()
-            session.startRunning()
-            isSessionRunning = true
-            statusMessage = "FaceTime 高清镜面已开启"
-        } else {
-            session.commitConfiguration()
-            isSessionRunning = false
-            statusMessage = "未检测到摄像头硬件 · 已启用流光补光镜模拟"
+            captureSession.beginConfiguration()
+            captureSession.sessionPreset = .medium
+            captureSession.inputs.forEach { captureSession.removeInput($0) }
+
+            let configured: Bool
+            if let device = AVCaptureDevice.default(for: .video),
+               let input = try? AVCaptureDeviceInput(device: device),
+               captureSession.canAddInput(input) {
+                captureSession.addInput(input)
+                configured = true
+            } else {
+                configured = false
+            }
+            captureSession.commitConfiguration()
+
+            if configured {
+                captureSession.startRunning()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if !self.isActive {
+                        self.stopMirror()
+                        return
+                    }
+                    self.isSessionRunning = true
+                    self.statusMessage = "FaceTime 高清镜面已开启"
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.isSessionRunning = false
+                    self.statusMessage = "未检测到摄像头硬件 · 已启用流光补光镜模拟"
+                }
+            }
         }
     }
 }

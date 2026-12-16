@@ -125,6 +125,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         studioItem.target = self
         menu.addItem(studioItem)
 
+        let updateItem = NSMenuItem(title: "检查新版本更新…", action: #selector(checkForUpdatesMenuAction), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "退出 AuraNotch", action: #selector(quitMenuAction), keyEquivalent: "q")
@@ -162,6 +166,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     @objc private func openStudioMenuAction() {
         openStudioWindow()
+    }
+
+    @objc private func checkForUpdatesMenuAction() {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.store.checkForUpdates(manual: true)
+            if self.store.availableUpdate != nil {
+                self.store.activeStudioSection = .shortcutsAbout
+                self.openStudioWindow()
+            }
+        }
     }
 
     @objc private func quitMenuAction() {

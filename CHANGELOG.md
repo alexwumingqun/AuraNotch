@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- **Built-in GitHub Releases Update Checker (`UpdateCheckService`)**: Zero-dependency SemVer update checker running silently on startup (opt-out toggle in Studio) and on demand via Menu Bar / Studio → Shortcuts & About, surfacing a Notch live banner when a newer official release is available (#6).
+- **Dida365 / TickTick Bidirectional Sync (`DidaTickTickSyncService`)**: Configurable China (`dida365.com`) / International (`ticktick.com`) Open API v1 sync with localhost OAuth2 loopback (`127.0.0.1:18765`), Keychain token storage, project filtering, and bidirectional create/complete/delete write-back (#5, thanks @alexwumingqun).
+- **OpenCode Local CLI AI Bridge (`AIModelPreset.openCodeCLI`)**: Auto-detects local `opencode`, streams `opencode run --format json` with persistent session context, forwards attachments, and dynamically loads `opencode models` grouped by provider (#5, thanks @alexwumingqun).
+- **Drag-to-Expand Notch, Native AirDrop & Privacy-Aware Clipboard History**: Dragging files near the collapsed notch auto-expands File Shelf with native AirDrop dropzone; clipboard history skips concealed/password-manager entries and supports search, pinning, and send-to-AI (#5, thanks @alexwumingqun).
+- **Volume/Brightness Notch HUD & Bluetooth Popups (`HardwareHUDMonitor`)**: Real-time CoreAudio volume/mute and display brightness HUD progress bars plus `IOBluetooth` connect/disconnect popups (#5, thanks @alexwumingqun).
+- **WeCom ICS & macOS Calendar Meetings (`CalendarMeetingService`)**: EventKit calendars + WeCom ICS subscriptions with Tencent Meeting / WeCom / Feishu / Zoom link extraction, Cockpit countdown, one-click join, and 5-minute pre-meeting alerts (#5, thanks @alexwumingqun).
+- Optional Universal Binary (`AURA_UNIVERSAL=1`) build support and `WorkspaceIconCache` (#5, thanks @alexwumingqun).
+- Expanded `AuraNotchCoreTests` from 15 to **24** automated regression test suites.
+
+### Changed & Hardened
+- Enabled Swift 6 `StrictConcurrency` across `AuraNotchCore`, `AuraNotchApp`, and `AuraNotchCoreTests` with zero warnings (#5, thanks @alexwumingqun).
+- Replaced `NSEvent` global key monitor with Carbon `RegisterEventHotKey` (sandbox-compatible, no Accessibility permission required) and lock-free `os_unfair_lock_trylock` real-time CoreAudio spectrum metering (#5, thanks @alexwumingqun).
+- Hardened persistence with corrupted JSON auto-backup, Keychain write verification prior to scrubbing legacy secrets, and URL Bridge token authentication (`auranotch-cli`) (#5, thanks @alexwumingqun).
+- Moved camera session, File Shelf, Launchpad scanning, and quick actions off `@MainActor`; updated `Resources/PrivacyInfo.xcprivacy` and removed deprecated `codesign --deep` (#5, thanks @alexwumingqun).
+
 ## [1.1.0] - 2026-12-14
 
 ### Added

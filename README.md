@@ -69,18 +69,21 @@ English | [简体中文](README_CN.md)
 - **Focus Heatmap Calendar**: Day / Week / Month views with explicit dates and daily focus intensity.
 - **Quick Scratchpad**: High-contrast note pad with 6 color themes and instant copy/edit.
 
-### 5. Drag-and-Drop File Shelf
-- Drop files or images onto the notch to stage them temporarily.
-- Built-in batch image format conversion (`JPEG` / `PNG` / `TIFF`) and sandboxed `NSFileCoordinator` ZIP archiving.
+### 5. Drag-and-Drop File Shelf, Native AirDrop & Privacy-Aware Clipboard History
+- Dragging files near the collapsed notch auto-expands File Shelf with a native macOS **AirDrop dropzone** (`NSSharingService`), batch image conversion (`JPEG` / `PNG` / `TIFF`), and sandboxed `NSFileCoordinator` ZIP archiving.
+- Built-in **Clipboard History** automatically skips concealed/password-manager entries and supports search, pinning, plain-text copy, and one-click send to AI.
 
-### 6. Floating AI Intelligence Capsule (`Option + 1`)
-- Summon a global floating AI prompt from anywhere on macOS with **real multi-turn context** and **SSE streaming**.
+### 6. Floating AI Intelligence Capsule (`Option + 1`) & Local OpenCode CLI Bridge
+- Summon a global floating AI prompt from anywhere on macOS (powered by sandbox-friendly Carbon global hotkeys, zero Accessibility permission required) with **real multi-turn context** and **SSE streaming**.
 - **True Multimodal Vision**: Drag-and-drop images are resized, JPEG-compressed, and sent as standard base64 `image_url` payloads to OpenAI-compatible Vision endpoints (DeepSeek, Qwen, GLM, Doubao, OpenAI, or custom gateways).
-- **Model-Driven Agent Proposals**: When asked to plan tasks, capture notes, or start a sprint, the model emits structured `auranotch-action` proposals rendered as one-click approval cards.
-- **Keychain-Backed Security**: API keys are stored exclusively in **macOS Keychain** (`Security.framework`) and never written to JSON on disk.
+- **Local OpenCode CLI Bridge**: Auto-detects `opencode`, streams JSON sessions with file attachments, and dynamically fetches provider-grouped models.
+- **Model-Driven Agent Proposals & Keychain Security**: Structured `auranotch-action` approval cards; API & OAuth tokens stored exclusively in **macOS Keychain**.
 
-### 7. Developer & AI Agent Live Activity Bridge (`auranotch://` + `auranotch-cli`)
-What sets AuraNotch apart from consumer notch utilities is a **scriptable, zero-dependency Live Activity protocol** built for developers, build pipelines, and AI coding agents (such as **Codex CLI**, Claude Code, or Git hooks):
+### 7. Dida365 / TickTick Sync, Calendar Meetings, Hardware HUD & Live Activity Bridge
+- **Dida365 / TickTick Bidirectional Sync**: Localhost OAuth2 loopback + Keychain storage for two-way task creation, completion, and deletion.
+- **WeCom ICS & macOS Calendar Meetings**: Countdown & one-click join for Tencent Meeting, WeCom, Feishu, and Zoom with 5-minute pre-meeting notch alerts.
+- **Volume/Brightness Notch HUD, Bluetooth Popups & Built-in Update Checker**: Dynamic volume/brightness progress bars, AirPods/Bluetooth connect notifications, and zero-dependency GitHub Releases SemVer update notifications.
+- **Developer & AI Agent Live Activity Bridge (`auranotch://` + `auranotch-cli`)**: Scriptable Live Activity protocol built for builds, test suites, and AI coding agents (such as **Codex CLI**, Claude Code, or Git hooks):
 
 ```bash
 # Wrap any build, test suite, or AI agent command with live progress & pass/fail Notch banners
@@ -146,9 +149,9 @@ open build/AuraNotch.app
 
 AuraNotch separates pure domain logic from macOS UI so core behaviors are fast, deterministic, and unit-testable:
 
-- **`Sources/AuraNotchCore`**: Pure Swift models & services (`ScreenNotchGeometry`, `LRCParser`, `NotchURLCommandParser`, `NotchMotionState`, `KeychainSecretStore`, `AuraNotchStore`, `FileShelfService`, `MusicNowPlayingService` with off-main-thread async AppleScript, `AmbientAudioSynthesizer` with real-time RMS audio metering, `WeatherService`, `AIAssistantService` with Vision base64 + SSE streaming).
-- **`Sources/AuraNotchApp`**: Native SwiftUI + AppKit views, non-activating `NSPanel` notch host, Live Activity progress strip, floating AI capsule, lyric danmaku overlay, and Studio Control Center.
-- **`Tests/AuraNotchCoreTests`**: Automated XCTest suite (15 tests) covering Keychain redaction/migration, Vision & SSE AI parsing, `auranotch://` Live Activity commands, motion isolation, notch geometry, LRC expansion, calendar grids, file shelf conversion/archiving, hotkey matching, and persistence.
+- **`Sources/AuraNotchCore`**: Pure Swift 6 (`StrictConcurrency`) models & services (`ScreenNotchGeometry`, `LRCParser`, `NotchURLCommandParser`, `NotchMotionState`, `KeychainSecretStore`, `UpdateCheckService`, `DidaTickTickSyncService`, `CalendarMeetingService`, `HardwareHUDMonitor`, `AuraNotchStore`, `FileShelfService`, `MusicNowPlayingService`, `AmbientAudioSynthesizer` with lock-free real-time RMS metering, `WeatherService`, `AIAssistantService` with Vision base64, SSE streaming & OpenCode CLI).
+- **`Sources/AuraNotchApp`**: Native SwiftUI + AppKit views, non-activating `NSPanel` notch host, Carbon global hotkeys, Live Activity & Hardware HUD strips, native AirDrop dropzone, floating AI capsule, lyric danmaku overlay, and Studio Control Center.
+- **`Tests/AuraNotchCoreTests`**: Automated XCTest suite (24 tests) covering Swift 6 strict concurrency, Keychain redaction/migration, Vision/SSE/OpenCode AI, Dida365 OAuth & merge, `auranotch://` security token & clamping, UpdateCheckService SemVer/release parsing, clipboard/Bluetooth/WeCom ICS, motion isolation, notch geometry, LRC expansion, and persistence.
 
 ---
 
@@ -159,6 +162,7 @@ AuraNotch separates pure domain logic from macOS UI so core behaviors are fast, 
 - [x] Multi-timestamp LRC lyric expansion (#1)
 - [x] macOS Keychain API key storage, real Vision base64 + SSE streaming AI & Direct/AppStore entitlements split (#3)
 - [x] Scriptable Developer & AI Agent Live Activity Bridge (`auranotch://` + `auranotch-cli`), isolated `NotchMotionState`, real RMS audio metering & off-main-thread AppleScript (#4)
+- [x] Swift 6 Strict Concurrency, Carbon global hotkeys, Dida365/TickTick sync, OpenCode CLI, AirDrop, Clipboard History, Hardware HUD, WeCom/Calendar meetings & built-in GitHub Releases update checker (#5, #6)
 - [ ] Homebrew Cask distribution (`brew install --cask auranotch`)
 - [ ] Full English & Simplified Chinese in-app localization (`Localizable.xcstrings`)
 - [ ] Expanded media player integrations & plugin-friendly Cockpit widget API

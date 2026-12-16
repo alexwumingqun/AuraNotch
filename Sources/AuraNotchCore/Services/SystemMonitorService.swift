@@ -106,8 +106,8 @@ public final class SystemMonitorService {
             }
         }
         guard result == KERN_SUCCESS else { return 54 }
-        let pageSize = UInt64(vm_kernel_page_size)
-        let usedPages = UInt64(stats.active_count + stats.wire_count + stats.compressor_page_count)
+        let pageSize = UInt64(max(1, getpagesize()))
+        let usedPages = UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)
         let usedBytes = usedPages * pageSize
         let totalBytes = max(1, ProcessInfo.processInfo.physicalMemory)
         let pct = Int((Double(usedBytes) / Double(totalBytes) * 100.0).rounded())
@@ -149,7 +149,8 @@ public final class SystemMonitorService {
         var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
         while let current = ptr {
             let name = String(cString: current.pointee.ifa_name)
-            if name.hasPrefix("en") || name.hasPrefix("utun"),
+            // Only sum physical interfaces (en*) to avoid double-counting traffic routed through VPN utun* tunnels
+            if name.hasPrefix("en"),
                let addr = current.pointee.ifa_addr,
                addr.pointee.sa_family == UInt8(AF_LINK),
                let data = current.pointee.ifa_data {

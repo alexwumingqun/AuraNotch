@@ -115,7 +115,7 @@ public struct NotchLaunchpadTabView: View {
                     } label: {
                         VStack(spacing: 3) {
                             ZStack(alignment: .topTrailing) {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: entry.path))
+                                Image(nsImage: WorkspaceIconCache.shared.icon(forFile: entry.path))
                                     .resizable()
                                     .aspectRatio(contentMode: .fit)
                                     .frame(width: 34, height: 34)

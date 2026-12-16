@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import Carbon.HIToolbox
 import AuraNotchCore
 
 @MainActor
@@ -11,32 +12,63 @@ public final class FloatingAICapsulePanel: NSPanel {
 
 @MainActor
 public final class FloatingAICapsuleController {
+    private static let hotKeySignature: OSType = 0x41555241 // 'AURA'
+    private static let option1HotKeyID: UInt32 = 1
+    private static let optionTildeHotKeyID: UInt32 = 2
+
     private let store: AuraNotchStore
     private var panel: FloatingAICapsulePanel?
     private var cancellables = Set<AnyCancellable>()
-    private var globalKeyMonitor: Any?
-    private var localKeyMonitor: Any?
+    nonisolated(unsafe) private var localKeyMonitor: Any?
+    nonisolated(unsafe) private var eventHandlerRef: EventHandlerRef?
+    nonisolated(unsafe) private var option1HotKeyRef: EventHotKeyRef?
+    nonisolated(unsafe) private var optionTildeHotKeyRef: EventHotKeyRef?
 
     public init(store: AuraNotchStore) {
         self.store = store
         setupCapsulePanel()
-        setupHotkeyMonitors()
-        bindVisibility()
+        setupCarbonHotKeys()
+        setupLocalKeyMonitor()
+        bindState()
     }
 
-    private func setupCapsulePanel() {
-        let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.frame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
+    deinit {
+        if let monitor = localKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        if let ref = option1HotKeyRef {
+            UnregisterEventHotKey(ref)
+        }
+        if let ref = optionTildeHotKeyRef {
+            UnregisterEventHotKey(ref)
+        }
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+        }
+    }
+
+    private func targetScreen() -> NSScreen? {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return NSScreen.main }
+        let idx = min(max(0, store.settings.selectedScreenIndex), screens.count - 1)
+        return screens[idx]
+    }
+
+    private func capsuleRect() -> NSRect {
+        let screenFrame = targetScreen()?.frame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
         let width: CGFloat = 580
         let height: CGFloat = 155
-        let rect = NSRect(
+        return NSRect(
             x: screenFrame.midX - width / 2,
             y: screenFrame.maxY - 260,
             width: width,
             height: height
         )
+    }
 
+    private func setupCapsulePanel() {
         let p = FloatingAICapsulePanel(
-            contentRect: rect,
+            contentRect: capsuleRect(),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -49,49 +81,168 @@ public final class FloatingAICapsuleController {
         p.hasShadow = false
         p.isMovableByWindowBackground = true
         p.appearance = NSAppearance(named: .darkAqua)
-
-        let host = NSHostingView(rootView: FloatingAICapsuleView(store: store))
-        p.contentView = host
         self.panel = p
     }
 
-    private func bindVisibility() {
+    private func bindState() {
         store.$isFloatingAICapsuleVisible
+            .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] visible in
                 guard let self, let panel = self.panel else { return }
                 if visible {
+                    panel.setFrame(self.capsuleRect(), display: false)
+                    if panel.contentView == nil {
+                        panel.contentView = NSHostingView(rootView: FloatingAICapsuleView(store: self.store))
+                    }
                     panel.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
                 } else {
                     panel.orderOut(nil)
+                    panel.contentView = nil
                 }
+            }
+            .store(in: &cancellables)
+
+        store.$settings
+            .map { ($0.enableOption1FloatingCapsule, $0.enableOptionTildeNotchToggle) }
+            .removeDuplicates { $0 == $1 }
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.syncCarbonHotKeyRegistrations()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, let panel = self.panel, self.store.isFloatingAICapsuleVisible else { return }
+                panel.setFrame(self.capsuleRect(), display: true)
             }
             .store(in: &cancellables)
     }
 
-    /// Registers Option + 1 (Floating AI Capsule) and Option + `/~ (Notch Island Expand/Collapse) hotkeys.
-    private func setupHotkeyMonitors() {
+    /// Registers system-wide global hotkeys via Carbon `RegisterEventHotKey`:
+    /// works without Accessibility permissions, consumes key events cleanly, and is App Sandbox compatible.
+    private func setupCarbonHotKeys() {
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let userData = Unmanaged.passUnretained(self).toOpaque()
+        let callback: EventHandlerUPP = { _, eventRef, userData in
+            guard let eventRef, let userData else { return noErr }
+            var hotKeyID = EventHotKeyID()
+            let status = GetEventParameter(
+                eventRef,
+                EventParamName(kEventParamDirectObject),
+                EventParamType(typeEventHotKeyID),
+                nil,
+                MemoryLayout<EventHotKeyID>.size,
+                nil,
+                &hotKeyID
+            )
+            guard status == noErr, hotKeyID.signature == FloatingAICapsuleController.hotKeySignature else {
+                return noErr
+            }
+            let controller = Unmanaged<FloatingAICapsuleController>.fromOpaque(userData).takeUnretainedValue()
+            let id = hotKeyID.id
+            Task { @MainActor in
+                controller.handleCarbonHotKey(id: id)
+            }
+            return noErr
+        }
+
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            callback,
+            1,
+            &eventType,
+            userData,
+            &eventHandlerRef
+        )
+        syncCarbonHotKeyRegistrations()
+    }
+
+    private func syncCarbonHotKeyRegistrations() {
+        if store.settings.enableOption1FloatingCapsule {
+            if option1HotKeyRef == nil {
+                let id = EventHotKeyID(signature: Self.hotKeySignature, id: Self.option1HotKeyID)
+                RegisterEventHotKey(
+                    UInt32(HotkeyMatcher.kVK_ANSI_1),
+                    UInt32(optionKey),
+                    id,
+                    GetApplicationEventTarget(),
+                    0,
+                    &option1HotKeyRef
+                )
+            }
+        } else if let ref = option1HotKeyRef {
+            UnregisterEventHotKey(ref)
+            option1HotKeyRef = nil
+        }
+
+        if store.settings.enableOptionTildeNotchToggle {
+            if optionTildeHotKeyRef == nil {
+                let id = EventHotKeyID(signature: Self.hotKeySignature, id: Self.optionTildeHotKeyID)
+                RegisterEventHotKey(
+                    UInt32(HotkeyMatcher.kVK_ANSI_Grave),
+                    UInt32(optionKey),
+                    id,
+                    GetApplicationEventTarget(),
+                    0,
+                    &optionTildeHotKeyRef
+                )
+            }
+        } else if let ref = optionTildeHotKeyRef {
+            UnregisterEventHotKey(ref)
+            optionTildeHotKeyRef = nil
+        }
+    }
+
+    private func handleCarbonHotKey(id: UInt32) {
+        switch id {
+        case Self.option1HotKeyID:
+            guard store.settings.enableOption1FloatingCapsule else { return }
+            store.isFloatingAICapsuleVisible.toggle()
+        case Self.optionTildeHotKeyID:
+            guard store.settings.enableOptionTildeNotchToggle else { return }
+            toggleNotchExpansion()
+        default:
+            break
+        }
+    }
+
+    private func setupLocalKeyMonitor() {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if self.handleKeyEvent(event) {
+            if self.handleLocalKeyEvent(event) {
                 return nil
             }
             return event
         }
-
-        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            Task { @MainActor in
-                _ = self?.handleKeyEvent(event)
-            }
-        }
     }
 
     @discardableResult
-    private func handleKeyEvent(_ event: NSEvent) -> Bool {
+    private func handleLocalKeyEvent(_ event: NSEvent) -> Bool {
+        // Esc dismisses Floating AI Capsule or collapses the Notch island
+        if event.keyCode == 53 {
+            if store.isFloatingAICapsuleVisible {
+                store.isFloatingAICapsuleVisible = false
+                return true
+            }
+            if store.isExpanded {
+                store.isPinnedExpanded = false
+                store.collapseIslandIfNotPinned()
+                return true
+            }
+        }
+
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let hasOption = flags.contains(.option)
         let hasCommand = flags.contains(.command)
         let hasControl = flags.contains(.control)
+        let hasShift = flags.contains(.shift)
 
         if store.settings.enableOption1FloatingCapsule,
            HotkeyMatcher.matchesOption1(
@@ -99,6 +250,7 @@ public final class FloatingAICapsuleController {
                hasOption: hasOption,
                hasCommand: hasCommand,
                hasControl: hasControl,
+               hasShift: hasShift,
                charactersIgnoringModifiers: event.charactersIgnoringModifiers
            ) {
             store.isFloatingAICapsuleVisible.toggle()
@@ -111,17 +263,22 @@ public final class FloatingAICapsuleController {
                hasOption: hasOption,
                hasCommand: hasCommand,
                hasControl: hasControl,
+               hasShift: hasShift,
                charactersIgnoringModifiers: event.charactersIgnoringModifiers
            ) {
-            if store.isExpanded {
-                store.isPinnedExpanded = false
-                store.collapseIslandIfNotPinned()
-            } else {
-                store.expandIsland()
-            }
+            toggleNotchExpansion()
             return true
         }
 
         return false
+    }
+
+    private func toggleNotchExpansion() {
+        if store.isExpanded {
+            store.isPinnedExpanded = false
+            store.collapseIslandIfNotPinned()
+        } else {
+            store.expandIsland()
+        }
     }
 }

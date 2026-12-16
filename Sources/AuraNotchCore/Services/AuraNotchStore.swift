@@ -31,6 +31,26 @@ public final class AuraNotchStore: ObservableObject {
     @Published public var calendarViewSpan: CalendarViewSpan = .month
     @Published public var calendarReferenceDate: Date = Date()
 
+    // MARK: - Dida365 / TickTick Sync State
+    @Published public var didaProjects: [DidaProject] = []
+    @Published public var isDidaSyncing: Bool = false
+    @Published public var didaSyncStatus: String = "未启用"
+    @Published public var lastDidaSyncAt: Date? = nil
+    @Published public var didaAccessToken: String = "" {
+        didSet {
+            if !isSavingSuppressed && didaAccessToken != oldValue {
+                secretStore.writeSecret(didaAccessToken, account: AuraNotchSecretAccount.didaAccessToken)
+            }
+        }
+    }
+    @Published public var didaClientSecret: String = "" {
+        didSet {
+            if !isSavingSuppressed && didaClientSecret != oldValue {
+                secretStore.writeSecret(didaClientSecret, account: AuraNotchSecretAccount.didaClientSecret)
+            }
+        }
+    }
+
     // MARK: - Pomodoro State
     @Published public var pomodoroConfig: PomodoroConfiguration {
         didSet {
@@ -59,11 +79,23 @@ public final class AuraNotchStore: ObservableObject {
         didSet { musicService.setVolume(musicVolume) }
     }
 
-    // MARK: - File Shelf & Tools State
+    // MARK: - File Shelf, Clipboard History & Tools State
     @Published public var fileShelfItems: [FileShelfItem] {
         didSet { saveStateToDisk() }
     }
+    @Published public var clipboardHistory: [ClipboardHistoryItem] {
+        didSet { saveStateToDisk() }
+    }
     @Published public var shelfStatusBanner: String? = nil
+
+    // MARK: - Upcoming Meetings (WeCom ICS + macOS Calendar)
+    @Published public var upcomingMeetings: [UpcomingMeetingEvent] = []
+    @Published public var isRefreshingMeetings: Bool = false
+
+    public var nextMeeting: UpcomingMeetingEvent? {
+        let now = Date()
+        return upcomingMeetings.first { $0.endDate > now }
+    }
 
     // MARK: - Launchpad State
     @Published public var launchpadEntries: [LaunchpadEntry] = []
@@ -82,7 +114,29 @@ public final class AuraNotchStore: ObservableObject {
         didSet { saveStateToDisk() }
     }
     @Published public var pendingAIImageAttachments: [String] = []
+    @Published public var pendingAIDraftPrompt: String? = nil
+    @Published public var openCodeSessionId: String? = nil
+    @Published public var availableOpenCodeModels: [String] = []
+    @Published public var isLoadingOpenCodeModels: Bool = false
     @Published public var isAIGenerating: Bool = false
+
+    public var detectedOpenCodePath: String? {
+        AIAssistantService.resolveOpenCodeExecutable(customPath: settings.openCode.executablePath)
+    }
+
+    /// Groups `availableOpenCodeModels` by provider prefix (e.g. `opencode`, `amd`, `anthropic`) for clean menus.
+    public var groupedOpenCodeModels: [(provider: String, models: [String])] {
+        var order: [String] = []
+        var map: [String: [String]] = [:]
+        for item in availableOpenCodeModels {
+            let provider = item.split(separator: "/").first.map(String.init) ?? "other"
+            if map[provider] == nil {
+                order.append(provider)
+            }
+            map[provider, default: []].append(item)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
 
     // MARK: - Weather & System Monitor State
     @Published public var weather: WeatherSnapshot = WeatherSnapshot()
@@ -101,22 +155,46 @@ public final class AuraNotchStore: ObservableObject {
     private let weatherService = WeatherService()
     private let systemMonitor = SystemMonitorService()
     private let aiService = AIAssistantService()
+    private let didaService = DidaTickTickSyncService()
+    private let didaOAuthServer = DidaOAuthLoopbackServer()
+    private let hardwareMonitor = HardwareHUDMonitor()
+    private let meetingService = CalendarMeetingService()
+    private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
+    private var alertedMeetingIds = Set<String>()
+    private var hudDismissWorkItem: DispatchWorkItem?
+    private var hudTickDivisor: Int = 0
+    public static let maxClipboardHistoryCount = 50
 
-    private var mainTickerTimer: Timer?
-    private var subSecondVisualizerTimer: Timer?
-    private var notificationDismissWorkItem: DispatchWorkItem?
-    private var liveTaskDismissWorkItem: DispatchWorkItem?
-    private var debouncedSaveWorkItem: DispatchWorkItem?
-    private var workspaceObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var mainTickerTimer: Timer?
+    nonisolated(unsafe) private var subSecondVisualizerTimer: Timer?
+    nonisolated(unsafe) private var notificationDismissWorkItem: DispatchWorkItem?
+    nonisolated(unsafe) private var liveTaskDismissWorkItem: DispatchWorkItem?
+    nonisolated(unsafe) private var debouncedSaveWorkItem: DispatchWorkItem?
+    nonisolated(unsafe) private var workspaceObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var sleepObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var aiGenerationTask: Task<Void, Never>?
+    nonisolated(unsafe) private var weatherRefreshTask: Task<WeatherSnapshot, Never>?
+    nonisolated(unsafe) private var didaSyncTask: Task<Void, Never>?
+    private var pendingDidaOAuthState: String?
+    private var minutesSinceDidaSync: Int = 0
     private let storageFileURL: URL
     private let secretStore: SecretStorage
     private let debounceDiskWrites: Bool
+    private let urlBridgeToken: String?
     private var isSavingSuppressed = false
+    private var isSystemAsleep = false
     private var previousChargingState: Bool = true
     private var minutesSinceHydrationAlert: Int = 0
     private var minutesSinceSedentaryAlert: Int = 0
     private var lastBedtimeAlertDayKey: String = ""
     private var tickCounter: Int = 0
+    private var aiSessionEpoch: Int = 0
+    private let persistenceQueue = DispatchQueue(label: "com.auranotch.persistence", qos: .utility)
+
+    public static let maxStoredAIMessages = 80
+    public static let maxStoredPomodoroSessions = 300
+    public static let maxStoredFocusDays = 400
 
     /// Returns true when the current process is running inside the Mac App Store App Sandbox.
     public static var isRunningInAppSandbox: Bool {
@@ -126,10 +204,12 @@ public final class AuraNotchStore: ObservableObject {
     public init(
         customStorageURL: URL? = nil,
         startTimers: Bool = true,
-        secretStore: SecretStorage? = nil
+        secretStore: SecretStorage? = nil,
+        urlBridgeToken: String? = nil
     ) {
         self.debounceDiskWrites = startTimers
         self.secretStore = secretStore ?? (customStorageURL != nil ? InMemorySecretStore() : KeychainSecretStore())
+        self.urlBridgeToken = urlBridgeToken ?? Self.loadLocalBridgeToken(createIfMissing: customStorageURL == nil)
         if let customURL = customStorageURL {
             self.storageFileURL = customURL
         } else {
@@ -161,6 +241,7 @@ public final class AuraNotchStore: ObservableObject {
         self.focusMinutesByDayKey = defaultFocusMap
         self.nowPlaying = musicService.track
         self.fileShelfItems = []
+        self.clipboardHistory = []
         self.pinnedAppPaths = [
             "/System/Applications/Notes.app",
             "/System/Applications/Calendar.app",
@@ -178,10 +259,75 @@ public final class AuraNotchStore: ObservableObject {
 
         if startTimers {
             setupRuntimeTimersAndObservers()
-            Task {
-                await refreshWeather()
+            Task { [weak self] in
+                await self?.refreshWeather()
+            }
+            if settings.didaSync.enabled && !didaAccessToken.isEmpty {
+                Task { [weak self] in
+                    await self?.syncWithDida(manual: false)
+                }
+            }
+            if settings.selectedAIModel == .openCodeCLI {
+                Task { [weak self] in
+                    await self?.refreshOpenCodeModels()
+                }
+            }
+            if settings.enableSystemCalendarSync || !settings.wecomICSURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Task { [weak self] in
+                    await self?.refreshMeetings()
+                }
+            }
+            hardwareMonitor.startBluetoothMonitoring { [weak self] event in
+                guard let self, self.settings.enableBluetoothPopup else { return }
+                self.triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: event.connected ? "已连接：\(event.name)" : "已断开：\(event.name)",
+                        subtitle: event.connected ? "蓝牙外设已就绪" : "蓝牙连接已断开",
+                        sfSymbol: event.sfSymbol,
+                        accentHex: event.connected ? "#38BDF8" : "#94A3B8"
+                    )
+                )
             }
         }
+    }
+
+    deinit {
+        mainTickerTimer?.invalidate()
+        subSecondVisualizerTimer?.invalidate()
+        notificationDismissWorkItem?.cancel()
+        liveTaskDismissWorkItem?.cancel()
+        debouncedSaveWorkItem?.cancel()
+        aiGenerationTask?.cancel()
+        weatherRefreshTask?.cancel()
+        didaSyncTask?.cancel()
+        didaOAuthServer.stop()
+        if let observer = workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        if let observer = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        if let observer = sleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+
+    private static func loadLocalBridgeToken(createIfMissing: Bool) -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let configDir = home.appendingPathComponent(".config/auranotch", isDirectory: true)
+        let tokenURL = configDir.appendingPathComponent("bridge.token")
+        if let existing = try? String(contentsOf: tokenURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty {
+            return existing
+        }
+        guard createIfMissing else { return nil }
+        let generated = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        try? FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+        try? Data(generated.utf8).write(to: tokenURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenURL.path)
+        return generated
     }
 
     // MARK: - Island Expand / Collapse & Navigation
@@ -283,6 +429,31 @@ public final class AuraNotchStore: ObservableObject {
             estimatedPomodoros: max(1, estimatedPomodoros)
         )
         todos.insert(newItem, at: 0)
+
+        if settings.didaSync.enabled && settings.didaSync.autoPushNewTodos && !didaAccessToken.isEmpty {
+            let token = didaAccessToken
+            let region = settings.didaSync.region
+            let targetProjectId = settings.didaSync.defaultProjectId
+            let localId = newItem.id
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let remote = try await self.didaService.createTask(
+                        region: region,
+                        accessToken: token,
+                        todo: newItem,
+                        projectId: targetProjectId
+                    )
+                    if let idx = self.todos.firstIndex(where: { $0.id == localId }) {
+                        self.todos[idx].externalSource = .dida365
+                        self.todos[idx].externalTaskId = remote.taskId
+                        self.todos[idx].externalProjectId = remote.projectId
+                    }
+                } catch {
+                    self.didaSyncStatus = "新建推送失败：\(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     public func toggleTodoCompletion(_ id: UUID) {
@@ -296,13 +467,49 @@ public final class AuraNotchStore: ObservableObject {
             if linkedTodoId == id {
                 linkedTodoId = nil
             }
+            let item = todos[idx]
+            pushDidaCompletionIfNeeded(for: item)
         }
     }
 
     public func updateTodoStatus(_ id: UUID, status: TodoStatus) {
         guard let idx = todos.firstIndex(where: { $0.id == id }) else { return }
+        let wasCompleted = todos[idx].status == .completed
         todos[idx].status = status
         todos[idx].completedAt = (status == .completed) ? Date() : nil
+        if status == .completed {
+            if linkedTodoId == id {
+                linkedTodoId = nil
+            }
+            if !wasCompleted {
+                pushDidaCompletionIfNeeded(for: todos[idx])
+            }
+        }
+    }
+
+    private func pushDidaCompletionIfNeeded(for item: TodoItem) {
+        guard settings.didaSync.enabled && settings.didaSync.autoSyncCompletion && !didaAccessToken.isEmpty,
+              item.isFromDida, let taskId = item.externalTaskId else {
+            return
+        }
+        let projectId = item.externalProjectId ?? "inbox"
+        let token = didaAccessToken
+        let region = settings.didaSync.region
+        let title = item.title
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.didaService.completeTask(
+                    region: region,
+                    accessToken: token,
+                    projectId: projectId,
+                    taskId: taskId
+                )
+                self.didaSyncStatus = "已同步完成：\(title)"
+            } catch {
+                self.didaSyncStatus = "完成状态回写失败：\(error.localizedDescription)"
+            }
+        }
     }
 
     public func toggleTodoExpandedInIsland(_ id: UUID) {
@@ -311,9 +518,158 @@ public final class AuraNotchStore: ObservableObject {
     }
 
     public func deleteTodo(_ id: UUID) {
+        let removedItem = todos.first(where: { $0.id == id })
         todos.removeAll { $0.id == id }
         if linkedTodoId == id {
             linkedTodoId = nil
+        }
+        if let item = removedItem,
+           settings.didaSync.enabled && settings.didaSync.autoSyncDeletion && !didaAccessToken.isEmpty,
+           item.isFromDida, let taskId = item.externalTaskId {
+            let projectId = item.externalProjectId ?? "inbox"
+            let token = didaAccessToken
+            let region = settings.didaSync.region
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.didaService.deleteTask(
+                        region: region,
+                        accessToken: token,
+                        projectId: projectId,
+                        taskId: taskId
+                    )
+                } catch {
+                    self.didaSyncStatus = "删除回写失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    // MARK: - Dida365 / TickTick Sync Actions
+
+    public func toggleDidaSelectedProject(_ projectId: String) {
+        if let idx = settings.didaSync.selectedProjectIds.firstIndex(of: projectId) {
+            settings.didaSync.selectedProjectIds.remove(at: idx)
+        } else {
+            settings.didaSync.selectedProjectIds.append(projectId)
+        }
+    }
+
+    public func beginDidaOAuthInBrowser() {
+        let state = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        pendingDidaOAuthState = state
+        guard let url = DidaTickTickSyncService.buildOAuthAuthorizeURL(
+            region: settings.didaSync.region,
+            clientId: settings.didaSync.clientId,
+            state: state
+        ) else {
+            didaSyncStatus = "请先填写有效的 Client ID"
+            return
+        }
+        didaOAuthServer.start(
+            onCallback: { [weak self] code, returnedState in
+                Task { @MainActor in
+                    self?.handleDidaOAuthCallback(code: code, state: returnedState)
+                }
+            },
+            onError: { [weak self] msg in
+                Task { @MainActor in
+                    self?.didaSyncStatus = msg
+                }
+            }
+        )
+        didaSyncStatus = "已在本地监听 \(DidaSyncConfig.oauthRedirectURI)，等待浏览器授权…"
+        NSWorkspace.shared.open(url)
+    }
+
+    public func handleDidaOAuthCallback(code: String, state: String?) {
+        if let expected = pendingDidaOAuthState, let state, !state.isEmpty, state != expected {
+            didaSyncStatus = "OAuth state 校验失败，请重试"
+            return
+        }
+        pendingDidaOAuthState = nil
+        let region = settings.didaSync.region
+        let clientId = settings.didaSync.clientId
+        let clientSecret = didaClientSecret
+        isDidaSyncing = true
+        didaSyncStatus = "正在换取滴答清单 Access Token…"
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let token = try await self.didaService.exchangeOAuthCode(
+                    region: region,
+                    clientId: clientId,
+                    clientSecret: clientSecret,
+                    code: code
+                )
+                self.didaAccessToken = token
+                self.settings.didaSync.enabled = true
+                self.isDidaSyncing = false
+                self.triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: "滴答清单 OAuth 授权成功",
+                        subtitle: "Token 已加密写入 macOS 钥匙串，正在同步待办…",
+                        sfSymbol: "checkmark.seal.fill",
+                        accentHex: "#10B981"
+                    )
+                )
+                await self.syncWithDida(manual: true)
+            } catch {
+                self.isDidaSyncing = false
+                self.didaSyncStatus = error.localizedDescription
+            }
+        }
+    }
+
+    public func syncWithDida(manual: Bool = true) async {
+        guard settings.didaSync.enabled || manual else { return }
+        let token = didaAccessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            didaSyncStatus = "请先填入 Access Token 或完成 OAuth 授权"
+            return
+        }
+        guard !isDidaSyncing else { return }
+
+        isDidaSyncing = true
+        didaSyncStatus = "正在同步滴答清单…"
+        let config = settings.didaSync
+
+        do {
+            let result = try await didaService.syncAll(config: config, accessToken: token)
+            didaProjects = result.projects
+            todos = DidaTickTickSyncService.mergeRemoteTasks(result.remoteTodos, into: todos)
+            lastDidaSyncAt = Date()
+            minutesSinceDidaSync = 0
+            didaSyncStatus = "已同步 \(result.remoteTodos.count) 条待办（\(result.projects.count) 个清单）"
+            isDidaSyncing = false
+
+            if manual {
+                triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: "滴答清单同步完成",
+                        subtitle: didaSyncStatus,
+                        sfSymbol: "arrow.triangle.2.circlepath.circle.fill",
+                        accentHex: "#38BDF8"
+                    )
+                )
+            }
+        } catch {
+            isDidaSyncing = false
+            didaSyncStatus = error.localizedDescription
+            if manual {
+                triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: "滴答清单同步失败",
+                        subtitle: error.localizedDescription,
+                        sfSymbol: "exclamationmark.triangle.fill",
+                        accentHex: "#EF4444"
+                    )
+                )
+            }
         }
     }
 
@@ -372,7 +728,7 @@ public final class AuraNotchStore: ObservableObject {
                 LiveNotificationPayload(
                     category: .pomodoroFocus,
                     title: "已锁定专注待办 🎯",
-                    subtitle: "正在专注：\(taskTitle) · 25 分钟倒计时已开启",
+                    subtitle: "正在专注：\(taskTitle) · \(pomodoroConfig.focusMinutes) 分钟倒计时已开启",
                     sfSymbol: "flame.fill",
                     accentHex: "#F97316"
                 ),
@@ -518,51 +874,214 @@ public final class AuraNotchStore: ObservableObject {
     // MARK: - File Shelf & Format Conversion
 
     public func addFilesToShelf(urls: [URL]) {
-        var addedCount = 0
-        for url in urls {
-            if let item = FileShelfService.makeShelfItem(from: url) {
-                if !fileShelfItems.contains(where: { $0.filePath == item.filePath }) {
-                    fileShelfItems.insert(item, at: 0)
+        guard !urls.isEmpty else { return }
+        Task { [weak self] in
+            let created = await Task.detached(priority: .userInitiated) {
+                urls.compactMap { FileShelfService.makeShelfItem(from: $0) }
+            }.value
+            guard let self else { return }
+            var addedCount = 0
+            for item in created {
+                if !self.fileShelfItems.contains(where: { $0.filePath == item.filePath }) {
+                    self.fileShelfItems.insert(item, at: 0)
                     addedCount += 1
                 }
             }
-        }
-        if addedCount > 0 {
-            shelfStatusBanner = "已暂存 \(addedCount) 个文件到刘海岛"
+            if addedCount > 0 {
+                self.shelfStatusBanner = "已暂存 \(addedCount) 个文件到刘海岛"
+            }
         }
     }
 
     public func removeShelfItem(_ id: UUID) {
+        if let removed = fileShelfItems.first(where: { $0.id == id }) {
+            cleanupTemporaryArtifactIfOwned(atPath: removed.filePath)
+        }
         fileShelfItems.removeAll { $0.id == id }
     }
 
     public func clearFileShelf() {
+        for item in fileShelfItems {
+            cleanupTemporaryArtifactIfOwned(atPath: item.filePath)
+        }
         fileShelfItems.removeAll()
         shelfStatusBanner = "暂存箱已清空"
     }
 
+    private func cleanupTemporaryArtifactIfOwned(atPath path: String) {
+        let tempRoot = FileManager.default.temporaryDirectory.path
+        guard path.hasPrefix(tempRoot),
+              path.contains("AuraNotchShelfConverted") || path.contains("AuraNotchShelfArchives") else {
+            return
+        }
+        try? FileManager.default.removeItem(atPath: path)
+    }
+
     public func convertShelfImage(_ item: FileShelfItem, to format: ImageConvertFormat) {
-        if let converted = FileShelfService.convertImageItem(item, to: format) {
-            fileShelfItems.insert(converted, at: 0)
-            shelfStatusBanner = "已转换为 \(converted.fileName) (\(converted.formattedSize))"
-        } else {
-            shelfStatusBanner = "转换失败：请确认源文件是有效图片"
+        shelfStatusBanner = "正在转换 \(item.fileName)..."
+        Task { [weak self] in
+            let converted = await Task.detached(priority: .userInitiated) {
+                FileShelfService.convertImageItem(item, to: format)
+            }.value
+            guard let self else { return }
+            if let converted {
+                self.fileShelfItems.insert(converted, at: 0)
+                self.shelfStatusBanner = "已转换为 \(converted.fileName) (\(converted.formattedSize))"
+            } else {
+                self.shelfStatusBanner = "转换失败：请确认源文件是有效图片"
+            }
         }
     }
 
     public func archiveShelfToZip() {
-        if let zipItem = FileShelfService.compressItemsToZip(fileShelfItems) {
-            fileShelfItems.insert(zipItem, at: 0)
-            shelfStatusBanner = "已打包压缩：\(zipItem.fileName) (\(zipItem.formattedSize))"
-        } else {
+        let snapshot = fileShelfItems
+        guard !snapshot.isEmpty else {
             shelfStatusBanner = "归档失败：暂存箱中没有可打包文件"
+            return
+        }
+        shelfStatusBanner = "正在打包 \(snapshot.count) 个文件..."
+        Task { [weak self] in
+            let zipItem = await Task.detached(priority: .userInitiated) {
+                FileShelfService.compressItemsToZip(snapshot)
+            }.value
+            guard let self else { return }
+            if let zipItem {
+                self.fileShelfItems.insert(zipItem, at: 0)
+                self.shelfStatusBanner = "已打包压缩：\(zipItem.fileName) (\(zipItem.formattedSize))"
+            } else {
+                self.shelfStatusBanner = "归档失败：暂存箱中没有可打包文件"
+            }
+        }
+    }
+
+    // MARK: - Clipboard History & AirDrop
+
+    public func sendFilesViaAirDrop(urls: [URL]) {
+        let validURLs = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !validURLs.isEmpty else {
+            shelfStatusBanner = "AirDrop 失败：未找到有效文件"
+            return
+        }
+        if let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: validURLs) {
+            service.perform(withItems: validURLs)
+            shelfStatusBanner = "已唤起 AirDrop 投送 \(validURLs.count) 个文件"
+        } else {
+            shelfStatusBanner = "当前环境暂不可用 AirDrop，请确认蓝牙与 Wi-Fi 已开启"
+        }
+    }
+
+    public func pollClipboardIfChanged() {
+        guard settings.enableClipboardHistory else { return }
+        let pb = NSPasteboard.general
+        guard pb.changeCount != lastPasteboardChangeCount else { return }
+        lastPasteboardChangeCount = pb.changeCount
+
+        // Skip password managers & concealed/transient pasteboard entries
+        let ignoredTypes: Set<NSPasteboard.PasteboardType> = [
+            NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"),
+            NSPasteboard.PasteboardType("org.nspasteboard.TransientType"),
+            NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType")
+        ]
+        if let types = pb.types, types.contains(where: { ignoredTypes.contains($0) }) {
+            return
+        }
+
+        guard let rawText = pb.string(forType: .string) else { return }
+        recordClipboardText(rawText)
+    }
+
+    public func recordClipboardText(_ rawText: String) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let capped = trimmed.count > 4000 ? String(trimmed.prefix(4000)) : trimmed
+
+        if let existingIdx = clipboardHistory.firstIndex(where: { $0.text == capped }) {
+            var item = clipboardHistory.remove(at: existingIdx)
+            item.copiedAt = Date()
+            clipboardHistory.insert(item, at: 0)
+        } else {
+            clipboardHistory.insert(ClipboardHistoryItem(text: capped), at: 0)
+        }
+
+        // Keep pinned items + trim unpinned history to maxClipboardHistoryCount
+        let pinned = clipboardHistory.filter(\.isPinned)
+        let unpinned = clipboardHistory.filter { !$0.isPinned }
+        let allowedUnpinned = max(10, Self.maxClipboardHistoryCount - pinned.count)
+        clipboardHistory = pinned + Array(unpinned.prefix(allowedUnpinned))
+    }
+
+    public func copyClipboardItem(_ item: ClipboardHistoryItem) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(item.text, forType: .string)
+        lastPasteboardChangeCount = pb.changeCount
+        shelfStatusBanner = "已复制纯文本 (\(item.text.count) 字)"
+    }
+
+    public func togglePinClipboardItem(_ id: UUID) {
+        guard let idx = clipboardHistory.firstIndex(where: { $0.id == id }) else { return }
+        clipboardHistory[idx].isPinned.toggle()
+        let pinned = clipboardHistory.filter(\.isPinned)
+        let unpinned = clipboardHistory.filter { !$0.isPinned }
+        clipboardHistory = pinned + unpinned
+    }
+
+    public func deleteClipboardItem(_ id: UUID) {
+        clipboardHistory.removeAll { $0.id == id }
+    }
+
+    public func clearClipboardHistory() {
+        clipboardHistory.removeAll { !$0.isPinned }
+        shelfStatusBanner = "已清空未置顶剪贴板历史"
+    }
+
+    public func sendClipboardItemToAI(_ item: ClipboardHistoryItem) {
+        activeNotchTab = .aiChat
+        expandIsland()
+        sendAIMessage(item.text)
+    }
+
+    // MARK: - WeCom ICS & macOS Calendar Meetings
+
+    public func refreshMeetings() async {
+        guard !isRefreshingMeetings else { return }
+        isRefreshingMeetings = true
+        defer { isRefreshingMeetings = false }
+
+        var merged: [UpcomingMeetingEvent] = []
+        if settings.enableSystemCalendarSync {
+            let sysEvents = await meetingService.fetchSystemCalendarEvents()
+            merged.append(contentsOf: sysEvents)
+        }
+        let icsURL = settings.wecomICSURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !icsURL.isEmpty {
+            let icsEvents = await meetingService.fetchWeComICSEvents(from: icsURL)
+            merged.append(contentsOf: icsEvents)
+        }
+
+        var seen = Set<String>()
+        upcomingMeetings = merged
+            .sorted { $0.startDate < $1.startDate }
+            .filter { seen.insert("\($0.title)_\(Int($0.startDate.timeIntervalSince1970 / 60))").inserted }
+    }
+
+    public func joinMeeting(_ event: UpcomingMeetingEvent) {
+        if let raw = event.meetingURL, let url = URL(string: raw) {
+            NSWorkspace.shared.open(url)
         }
     }
 
     // MARK: - Launchpad & Quick Actions
 
     public func refreshLaunchpadCatalog() {
-        launchpadEntries = AppLaunchpadService.scanApplications(pinnedPaths: pinnedAppPaths)
+        let pinnedSnapshot = pinnedAppPaths
+        Task { [weak self] in
+            let scanned = await Task.detached(priority: .utility) {
+                AppLaunchpadService.scanApplications(pinnedPaths: pinnedSnapshot)
+            }.value
+            guard let self else { return }
+            self.launchpadEntries = scanned
+        }
     }
 
     public var visibleLaunchpadEntries: [LaunchpadEntry] {
@@ -629,41 +1148,63 @@ public final class AuraNotchStore: ObservableObject {
     public func executeQuickAction(_ shortcut: QuickActionShortcut) {
         switch shortcut.actionKind {
         case .toggleDarkMode:
-            let src = "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode"
-            var err: NSDictionary?
-            NSAppleScript(source: src)?.executeAndReturnError(&err)
-            triggerLiveNotification(
-                LiveNotificationPayload(
-                    category: .systemStatus,
-                    title: "系统外观已切换",
-                    subtitle: "已执行快捷指令：深浅色外观切换",
-                    sfSymbol: "moon.circle.fill",
-                    accentHex: "#6366F1"
-                )
-            )
-        case .interactiveScreenshot:
-            if let url = URL(string: "shortcuts://run-shortcut?name=Screenshot"), NSWorkspace.shared.open(url) {
-                // Handled via Shortcuts
-            } else if Self.isRunningInAppSandbox {
-                triggerLiveNotification(
+            Task { [weak self] in
+                let succeeded = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    let src = "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode"
+                    var err: NSDictionary?
+                    NSAppleScript(source: src)?.executeAndReturnError(&err)
+                    return err == nil
+                }.value
+                guard let self else { return }
+                self.triggerLiveNotification(
                     LiveNotificationPayload(
                         category: .systemStatus,
-                        title: "沙盒环境受限",
-                        subtitle: "App Store 沙盒版请使用 ⌘⇧4 或添加「Screenshot」快捷指令",
-                        sfSymbol: "lock.shield.fill",
-                        accentHex: "#F59E0B"
+                        title: succeeded ? "系统外观已切换" : "外观切换需要自动化权限",
+                        subtitle: succeeded ? "已执行快捷指令：深浅色外观切换" : "请在「系统设置 → 隐私与安全性 → 自动化」中允许控制 System Events",
+                        sfSymbol: succeeded ? "moon.circle.fill" : "exclamationmark.triangle.fill",
+                        accentHex: succeeded ? "#6366F1" : "#F59E0B"
                     )
                 )
+            }
+        case .interactiveScreenshot:
+            isPinnedExpanded = false
+            collapseIslandIfNotPinned()
+            if Self.isRunningInAppSandbox {
+                let screenshotAppURL = URL(fileURLWithPath: "/System/Applications/Utilities/Screenshot.app")
+                NSWorkspace.shared.openApplication(at: screenshotAppURL, configuration: NSWorkspace.OpenConfiguration())
             } else {
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                proc.arguments = ["-i", "-c"]
-                try? proc.run()
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    let captured = await Task.detached(priority: .userInitiated) { () -> Bool in
+                        let proc = Process()
+                        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                        proc.arguments = ["-i", "-c"]
+                        do {
+                            try proc.run()
+                            proc.waitUntilExit()
+                            return proc.terminationStatus == 0
+                        } catch {
+                            return false
+                        }
+                    }.value
+                    guard let self, captured else { return }
+                    self.triggerLiveNotification(
+                        LiveNotificationPayload(
+                            category: .systemStatus,
+                            title: "区域截屏已复制",
+                            subtitle: "截图已写入系统剪贴板，可直接 ⌘V 粘贴",
+                            sfSymbol: "camera.viewfinder",
+                            accentHex: "#38BDF8"
+                        )
+                    )
+                }
             }
         case .lockScreen:
-            let src = "tell application \"System Events\" to keystroke \"q\" using {command down, control down}"
-            var err: NSDictionary?
-            NSAppleScript(source: src)?.executeAndReturnError(&err)
+            Task.detached(priority: .userInitiated) {
+                let src = "tell application \"System Events\" to keystroke \"q\" using {command down, control down}"
+                var err: NSDictionary?
+                NSAppleScript(source: src)?.executeAndReturnError(&err)
+            }
         case .cleanClipboard:
             if let plain = NSPasteboard.general.string(forType: .string) {
                 NSPasteboard.general.clearContents()
@@ -691,39 +1232,40 @@ public final class AuraNotchStore: ObservableObject {
                 )
                 return
             }
-            var toggleSuccess = false
-            let readProc = Process()
-            readProc.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-            readProc.arguments = ["read", "com.apple.finder", "CreateDesktop"]
-            let pipe = Pipe()
-            readProc.standardOutput = pipe
-            if (try? readProc.run()) != nil {
-                readProc.waitUntilExit()
-                let currentStr = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "true"
-                let nextVal = (currentStr == "false" || currentStr == "0") ? "true" : "false"
+            Task { [weak self] in
+                let toggleSuccess = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    let readProc = Process()
+                    readProc.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+                    readProc.arguments = ["read", "com.apple.finder", "CreateDesktop"]
+                    let pipe = Pipe()
+                    readProc.standardOutput = pipe
+                    guard (try? readProc.run()) != nil else { return false }
+                    readProc.waitUntilExit()
+                    let currentStr = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "true"
+                    let nextVal = (currentStr == "false" || currentStr == "0") ? "true" : "false"
 
-                let writeProc = Process()
-                writeProc.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-                writeProc.arguments = ["write", "com.apple.finder", "CreateDesktop", "-bool", nextVal]
-                if (try? writeProc.run()) != nil {
+                    let writeProc = Process()
+                    writeProc.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+                    writeProc.arguments = ["write", "com.apple.finder", "CreateDesktop", "-bool", nextVal]
+                    guard (try? writeProc.run()) != nil else { return false }
                     writeProc.waitUntilExit()
                     let killProc = Process()
                     killProc.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
                     killProc.arguments = ["Finder"]
                     try? killProc.run()
-                    toggleSuccess = true
-                }
-            }
-
-            triggerLiveNotification(
-                LiveNotificationPayload(
-                    category: .systemStatus,
-                    title: "桌面图标状态切换",
-                    subtitle: toggleSuccess ? "演示纯净桌面模式已更新" : "如需深度隐藏桌面图标，可使用系统快捷指令或专注模式",
-                    sfSymbol: "menubar.dock.rectangle",
-                    accentHex: "#F59E0B"
+                    return true
+                }.value
+                guard let self else { return }
+                self.triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: "桌面图标状态切换",
+                        subtitle: toggleSuccess ? "演示纯净桌面模式已更新" : "如需深度隐藏桌面图标，可使用系统快捷指令或专注模式",
+                        sfSymbol: "menubar.dock.rectangle",
+                        accentHex: "#F59E0B"
+                    )
                 )
-            )
+            }
         case .openActivityMonitor:
             let url = URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
@@ -768,42 +1310,72 @@ public final class AuraNotchStore: ObservableObject {
         let baseURL = settings.customAIBaseURL
         let customModel = settings.customAIModelName
         let apiKey = settings.aiAPIKey
-        let activeBadge = selectedModel == .customOpenAI
-            ? (customModel.isEmpty ? "Custom-AI" : customModel)
-            : selectedModel.displayName
+        let openCodeConfig = settings.openCode
+        let existingOpenCodeSession = openCodeSessionId
+        let activeBadge: String
+        if selectedModel == .customOpenAI {
+            activeBadge = customModel.isEmpty ? "Custom-AI" : customModel
+        } else if selectedModel == .openCodeCLI {
+            let m = openCodeConfig.modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            activeBadge = m.isEmpty ? "OpenCode" : "OpenCode · \(m)"
+        } else {
+            activeBadge = selectedModel.displayName
+        }
 
         let streamingMsgId = UUID()
-        var insertedStreamingBubble = false
+        let currentEpoch = aiSessionEpoch
+        aiGenerationTask?.cancel()
 
-        Task {
-            let reply = await aiService.streamReply(
-                prompt: userMsg.content,
-                attachedImagePaths: attachments,
-                history: priorHistory,
-                model: selectedModel,
-                customBaseURL: baseURL,
-                customModelName: customModel,
-                apiKey: apiKey,
-                onDelta: { [weak self] partialText in
-                    guard let self else { return }
-                    if !insertedStreamingBubble {
-                        insertedStreamingBubble = true
-                        self.aiMessages.append(
-                            AIChatMessage(
-                                id: streamingMsgId,
-                                role: .assistant,
-                                content: partialText,
-                                modelBadge: "\(activeBadge) · 生成中"
-                            )
+        aiGenerationTask = Task { [weak self] in
+            guard let self else { return }
+            let onDeltaHandler: @MainActor @Sendable (String) -> Void = { [weak self] partialText in
+                guard let self, self.aiSessionEpoch == currentEpoch, !Task.isCancelled else { return }
+                let wasSuppressed = self.isSavingSuppressed
+                self.isSavingSuppressed = true
+                if let idx = self.aiMessages.firstIndex(where: { $0.id == streamingMsgId }) {
+                    self.aiMessages[idx].content = partialText
+                } else {
+                    self.aiMessages.append(
+                        AIChatMessage(
+                            id: streamingMsgId,
+                            role: .assistant,
+                            content: partialText,
+                            modelBadge: "\(activeBadge) · 生成中"
                         )
-                    } else if let idx = self.aiMessages.firstIndex(where: { $0.id == streamingMsgId }) {
-                        self.aiMessages[idx].content = partialText
-                    }
+                    )
                 }
-            )
+                self.isSavingSuppressed = wasSuppressed
+            }
 
-            if insertedStreamingBubble,
-               let idx = self.aiMessages.firstIndex(where: { $0.id == streamingMsgId }) {
+            let reply: AIChatMessage
+            if selectedModel == .openCodeCLI {
+                reply = await self.aiService.streamOpenCodeReply(
+                    prompt: userMsg.content,
+                    attachedFilePaths: attachments,
+                    config: openCodeConfig,
+                    existingSessionId: existingOpenCodeSession,
+                    onSessionId: { [weak self] sid in
+                        guard let self, self.aiSessionEpoch == currentEpoch else { return }
+                        self.openCodeSessionId = sid
+                    },
+                    onDelta: onDeltaHandler
+                )
+            } else {
+                reply = await self.aiService.streamReply(
+                    prompt: userMsg.content,
+                    attachedImagePaths: attachments,
+                    history: priorHistory,
+                    model: selectedModel,
+                    customBaseURL: baseURL,
+                    customModelName: customModel,
+                    apiKey: apiKey,
+                    onDelta: onDeltaHandler
+                )
+            }
+
+            guard self.aiSessionEpoch == currentEpoch, !Task.isCancelled else { return }
+
+            if let idx = self.aiMessages.firstIndex(where: { $0.id == streamingMsgId }) {
                 self.aiMessages[idx] = AIChatMessage(
                     id: streamingMsgId,
                     role: reply.role,
@@ -816,13 +1388,24 @@ public final class AuraNotchStore: ObservableObject {
             } else {
                 self.aiMessages.append(reply)
             }
+            if self.aiMessages.count > Self.maxStoredAIMessages {
+                self.aiMessages = Array(self.aiMessages.suffix(Self.maxStoredAIMessages))
+            }
             self.isAIGenerating = false
+            self.saveStateToDisk()
         }
+    }
+
+    public func cancelAIGeneration() {
+        aiGenerationTask?.cancel()
+        aiGenerationTask = nil
+        isAIGenerating = false
     }
 
     public func approveAgentProposal(messageId: UUID) {
         guard let idx = aiMessages.firstIndex(where: { $0.id == messageId }),
-              var proposal = aiMessages[idx].agentActionProposal else { return }
+              var proposal = aiMessages[idx].agentActionProposal,
+              proposal.isApproved == nil else { return }
 
         proposal.isApproved = true
         aiMessages[idx].agentActionProposal = proposal
@@ -867,7 +1450,7 @@ public final class AuraNotchStore: ObservableObject {
             isPomodoroRunning = true
             triggerLiveNotification(
                 LiveNotificationPayload(
-                    category: .pomodoroDone,
+                    category: .pomodoroFocus,
                     title: "AI Agent 已开启番茄钟",
                     subtitle: "\(pomodoroConfig.focusMinutes) 分钟深度专注倒计时已启动",
                     sfSymbol: "flame.fill",
@@ -885,13 +1468,38 @@ public final class AuraNotchStore: ObservableObject {
     }
 
     public func clearAIHistory() {
+        aiSessionEpoch += 1
+        aiGenerationTask?.cancel()
+        aiGenerationTask = nil
+        isAIGenerating = false
+        openCodeSessionId = nil
         aiMessages = Self.makeDefaultSampleAIMessages()
+    }
+
+    public func resetOpenCodeSession() {
+        openCodeSessionId = nil
+    }
+
+    public func refreshOpenCodeModels() async {
+        guard !isLoadingOpenCodeModels else { return }
+        isLoadingOpenCodeModels = true
+        let customPath = settings.openCode.executablePath
+        let models = await aiService.fetchOpenCodeModels(customPath: customPath)
+        availableOpenCodeModels = models
+        isLoadingOpenCodeModels = false
     }
 
     // MARK: - Weather & Notifications
 
     public func refreshWeather() async {
-        let snap = await weatherService.fetchWeather(for: settings.weatherCity)
+        let requestedCity = settings.weatherCity
+        weatherRefreshTask?.cancel()
+        let task = Task { [weatherService] in
+            await weatherService.fetchWeather(for: requestedCity)
+        }
+        weatherRefreshTask = task
+        let snap = await task.value
+        guard !Task.isCancelled, settings.weatherCity == requestedCity else { return }
         self.weather = snap
     }
 
@@ -997,7 +1605,27 @@ public final class AuraNotchStore: ObservableObject {
         case .ask(let prompt):
             activeNotchTab = .aiChat
             expandIsland()
-            sendAIMessage(prompt)
+            let suppliedToken = NotchURLCommandParser.extractToken(url)
+            if let expectedToken = urlBridgeToken, !expectedToken.isEmpty {
+                if suppliedToken == expectedToken {
+                    sendAIMessage(prompt)
+                } else {
+                    pendingAIDraftPrompt = prompt
+                    triggerLiveNotification(
+                        LiveNotificationPayload(
+                            category: .systemStatus,
+                            title: "已填入外部 AI 提问草稿",
+                            subtitle: "为防止外部链接自动消耗 API 额度，请确认后手动发送",
+                            sfSymbol: "lock.shield.fill",
+                            accentHex: "#F59E0B"
+                        )
+                    )
+                }
+            } else {
+                sendAIMessage(prompt)
+            }
+        case .didaOAuthCallback(let code, let state):
+            handleDidaOAuthCallback(code: code, state: state)
         }
         return true
     }
@@ -1073,7 +1701,7 @@ public final class AuraNotchStore: ObservableObject {
             payload = LiveNotificationPayload(
                 category: .pomodoroFocus,
                 title: "🎯 专注待办已就绪",
-                subtitle: "已锁定心流任务，25 分钟倒计时开启",
+                subtitle: "已锁定心流任务，\(pomodoroConfig.focusMinutes) 分钟倒计时开启",
                 sfSymbol: "flame.fill",
                 accentHex: "#F97316"
             )
@@ -1084,17 +1712,21 @@ public final class AuraNotchStore: ObservableObject {
     // MARK: - Runtime Timers & Observers
 
     private func setupRuntimeTimersAndObservers() {
-        mainTickerTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let ticker = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.handleOneSecondTick()
             }
         }
+        ticker.tolerance = 0.25
+        mainTickerTimer = ticker
 
-        subSecondVisualizerTimer = Timer.scheduledTimer(withTimeInterval: 0.18, repeats: true) { [weak self] _ in
+        let visualizer = Timer.scheduledTimer(withTimeInterval: 0.18, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.handleVisualizerAndPetTick()
             }
         }
+        visualizer.tolerance = 0.05
+        subSecondVisualizerTimer = visualizer
 
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -1106,10 +1738,33 @@ public final class AuraNotchStore: ObservableObject {
                 self?.handleActivatedApplication(app)
             }
         }
+
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.isSystemAsleep = true
+            }
+        }
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.isSystemAsleep = false
+                await self?.refreshWeather()
+            }
+        }
     }
 
     private func handleOneSecondTick() {
+        guard !isSystemAsleep else { return }
         tickCounter += 1
+        pollClipboardIfChanged()
         tickPomodoroOneSecond()
         musicService.tick(deltaSeconds: 1.0, preferredSource: settings.preferredMusicSource) { [weak self] updatedTrack in
             guard let self else { return }
@@ -1121,13 +1776,45 @@ public final class AuraNotchStore: ObservableObject {
             nowPlaying = musicService.track
         }
 
-        if tickCounter % 3 == 0 {
+        let sampleInterval = isExpanded ? 3 : 9
+        if tickCounter % sampleInterval == 0 {
             let newSys = systemMonitor.sampleCurrentStatus()
             if settings.enableChargingAnimation && newSys.isCharging && !previousChargingState {
                 triggerSampleNotification(category: .charging)
             }
             previousChargingState = newSys.isCharging
-            systemStatus = newSys
+            if systemStatus != newSys {
+                systemStatus = newSys
+            }
+        }
+
+        // Refresh weather every 30 minutes automatically
+        if tickCounter % 1800 == 0 {
+            Task { [weak self] in
+                await self?.refreshWeather()
+            }
+        }
+
+        // Refresh WeCom/Calendar meetings every 5 minutes & trigger 5-minute pre-meeting alert
+        if tickCounter % 300 == 0 && (settings.enableSystemCalendarSync || !settings.wecomICSURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            Task { [weak self] in
+                await self?.refreshMeetings()
+            }
+        }
+        if tickCounter % 30 == 0, let next = nextMeeting {
+            let mins = next.minutesUntilStart()
+            if (1...5).contains(mins), !alertedMeetingIds.contains(next.id) {
+                alertedMeetingIds.insert(next.id)
+                triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: "📅 \(mins) 分钟后：\(next.title)",
+                        subtitle: next.meetingURL != nil ? "来自 \(next.sourceName) · 展开刘海可一键入会" : "来自 \(next.sourceName)",
+                        sfSymbol: "video.fill",
+                        accentHex: "#38BDF8"
+                    )
+                )
+            }
         }
 
         if tickCounter % 60 == 0 {
@@ -1155,15 +1842,46 @@ public final class AuraNotchStore: ObservableObject {
                     triggerSampleNotification(category: .bedtime)
                 }
             }
+            if settings.didaSync.enabled && settings.didaSync.syncIntervalMinutes > 0 && !didaAccessToken.isEmpty {
+                minutesSinceDidaSync += 1
+                if minutesSinceDidaSync >= settings.didaSync.syncIntervalMinutes {
+                    minutesSinceDidaSync = 0
+                    didaSyncTask?.cancel()
+                    didaSyncTask = Task { [weak self] in
+                        await self?.syncWithDida(manual: false)
+                    }
+                }
+            }
         }
     }
 
     private func handleVisualizerAndPetTick() {
+        guard !isSystemAsleep else { return }
+        // Poll volume / brightness hardware HUD every ~0.36s when enabled
+        if settings.enableHardwareHUD {
+            hudTickDivisor += 1
+            if hudTickDivisor % 2 == 0, let hudTask = hardwareMonitor.pollDeltaHUD() {
+                activeLiveTask = hudTask
+                hudDismissWorkItem?.cancel()
+                let hudId = hudTask.id
+                let work = DispatchWorkItem { [weak self] in
+                    Task { @MainActor in
+                        if self?.activeLiveTask?.id == hudId {
+                            self?.activeLiveTask = nil
+                        }
+                    }
+                }
+                hudDismissWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+            }
+        }
+        let petEnabled = settings.notchPetStyle != .none
+        guard nowPlaying.isPlaying || petEnabled else { return }
         motion.tickSpectrum(
             isPlaying: nowPlaying.isPlaying,
             realSynthBars: musicService.sampleLiveSpectrumBars()
         )
-        motion.tickPet(enabled: settings.notchPetStyle != .none)
+        motion.tickPet(enabled: petEnabled)
     }
 
     private func handleActivatedApplication(_ app: NSRunningApplication?) {
@@ -1183,15 +1901,51 @@ public final class AuraNotchStore: ObservableObject {
 
     // MARK: - Persistence
 
-    private struct PersistedBundle: Codable {
+    private struct PersistedBundle: Codable, Sendable {
         var settings: AuraNotchSettings
         var todos: [TodoItem]
         var pomodoroConfig: PomodoroConfiguration
         var pomodoroSessions: [PomodoroSessionRecord]
         var focusMinutesByDayKey: [String: Int]
         var fileShelfItems: [FileShelfItem]
+        var clipboardHistory: [ClipboardHistoryItem]
         var pinnedAppPaths: Set<String>
         var aiMessages: [AIChatMessage]
+
+        init(
+            settings: AuraNotchSettings,
+            todos: [TodoItem],
+            pomodoroConfig: PomodoroConfiguration,
+            pomodoroSessions: [PomodoroSessionRecord],
+            focusMinutesByDayKey: [String: Int],
+            fileShelfItems: [FileShelfItem],
+            clipboardHistory: [ClipboardHistoryItem],
+            pinnedAppPaths: Set<String>,
+            aiMessages: [AIChatMessage]
+        ) {
+            self.settings = settings
+            self.todos = todos
+            self.pomodoroConfig = pomodoroConfig
+            self.pomodoroSessions = pomodoroSessions
+            self.focusMinutesByDayKey = focusMinutesByDayKey
+            self.fileShelfItems = fileShelfItems
+            self.clipboardHistory = clipboardHistory
+            self.pinnedAppPaths = pinnedAppPaths
+            self.aiMessages = aiMessages
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.settings = (try? c.decodeIfPresent(AuraNotchSettings.self, forKey: .settings)) ?? AuraNotchSettings()
+            self.todos = (try? c.decodeIfPresent([TodoItem].self, forKey: .todos)) ?? []
+            self.pomodoroConfig = (try? c.decodeIfPresent(PomodoroConfiguration.self, forKey: .pomodoroConfig)) ?? PomodoroConfiguration()
+            self.pomodoroSessions = (try? c.decodeIfPresent([PomodoroSessionRecord].self, forKey: .pomodoroSessions)) ?? []
+            self.focusMinutesByDayKey = (try? c.decodeIfPresent([String: Int].self, forKey: .focusMinutesByDayKey)) ?? [:]
+            self.fileShelfItems = (try? c.decodeIfPresent([FileShelfItem].self, forKey: .fileShelfItems)) ?? []
+            self.clipboardHistory = (try? c.decodeIfPresent([ClipboardHistoryItem].self, forKey: .clipboardHistory)) ?? []
+            self.pinnedAppPaths = (try? c.decodeIfPresent(Set<String>.self, forKey: .pinnedAppPaths)) ?? []
+            self.aiMessages = (try? c.decodeIfPresent([AIChatMessage].self, forKey: .aiMessages)) ?? []
+        }
     }
 
     public func saveStateToDisk(immediate: Bool = false) {
@@ -1200,36 +1954,68 @@ public final class AuraNotchStore: ObservableObject {
             debouncedSaveWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 Task { @MainActor in
-                    self?.writeBundleImmediately()
+                    self?.writeBundleImmediately(asynchronous: true)
                 }
             }
             debouncedSaveWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
         } else {
-            writeBundleImmediately()
+            writeBundleImmediately(asynchronous: false)
         }
     }
 
-    private func writeBundleImmediately() {
+    private func writeBundleImmediately(asynchronous: Bool = false) {
         guard !isSavingSuppressed else { return }
+        let trimmedSessions = pomodoroSessions.count > Self.maxStoredPomodoroSessions
+            ? Array(pomodoroSessions.prefix(Self.maxStoredPomodoroSessions))
+            : pomodoroSessions
+        let trimmedMessages = aiMessages.count > Self.maxStoredAIMessages
+            ? Array(aiMessages.suffix(Self.maxStoredAIMessages))
+            : aiMessages
+        let trimmedFocusMap: [String: Int]
+        if focusMinutesByDayKey.count > Self.maxStoredFocusDays {
+            let recentKeys = focusMinutesByDayKey.keys.sorted().suffix(Self.maxStoredFocusDays)
+            trimmedFocusMap = Dictionary(uniqueKeysWithValues: recentKeys.compactMap { k in focusMinutesByDayKey[k].map { (k, $0) } })
+        } else {
+            trimmedFocusMap = focusMinutesByDayKey
+        }
+
         let bundle = PersistedBundle(
             settings: settings,
             todos: todos,
             pomodoroConfig: pomodoroConfig,
-            pomodoroSessions: pomodoroSessions,
-            focusMinutesByDayKey: focusMinutesByDayKey,
+            pomodoroSessions: trimmedSessions,
+            focusMinutesByDayKey: trimmedFocusMap,
             fileShelfItems: fileShelfItems,
+            clipboardHistory: clipboardHistory,
             pinnedAppPaths: pinnedAppPaths,
-            aiMessages: aiMessages
+            aiMessages: trimmedMessages
         )
-        if let data = try? JSONEncoder().encode(bundle) {
-            try? data.write(to: storageFileURL, options: .atomic)
+        let targetURL = storageFileURL
+        if asynchronous {
+            persistenceQueue.async {
+                if let data = try? JSONEncoder().encode(bundle) {
+                    try? data.write(to: targetURL, options: .atomic)
+                }
+            }
+        } else {
+            if let data = try? JSONEncoder().encode(bundle) {
+                try? data.write(to: targetURL, options: .atomic)
+            }
         }
     }
 
     private func loadStateFromDisk() {
-        guard let data = try? Data(contentsOf: storageFileURL),
-              let bundle = try? JSONDecoder().decode(PersistedBundle.self, from: data) else {
+        guard FileManager.default.fileExists(atPath: storageFileURL.path),
+              let data = try? Data(contentsOf: storageFileURL) else {
+            return
+        }
+        guard let bundle = try? JSONDecoder().decode(PersistedBundle.self, from: data) else {
+            // Backup corrupted state file before falling back so user data is never silently overwritten
+            let timestamp = Int(Date().timeIntervalSince1970)
+            let backupURL = storageFileURL.deletingPathExtension()
+                .appendingPathExtension("corrupted.\(timestamp).json")
+            try? FileManager.default.copyItem(at: storageFileURL, to: backupURL)
             return
         }
         isSavingSuppressed = true
@@ -1242,6 +2028,7 @@ public final class AuraNotchStore: ObservableObject {
         self.pomodoroSessions = bundle.pomodoroSessions
         self.focusMinutesByDayKey = bundle.focusMinutesByDayKey
         self.fileShelfItems = bundle.fileShelfItems
+        self.clipboardHistory = bundle.clipboardHistory
         self.pinnedAppPaths = bundle.pinnedAppPaths
         if !bundle.aiMessages.isEmpty {
             self.aiMessages = bundle.aiMessages
@@ -1255,10 +2042,23 @@ public final class AuraNotchStore: ObservableObject {
     /// Migrates any legacy plaintext `aiAPIKey` from the JSON state file into macOS Keychain
     /// and rewrites the JSON immediately so plaintext secrets never remain on disk.
     private func hydrateAndMigrateAPIKey() {
+        isSavingSuppressed = true
+        if let token = secretStore.readSecret(account: AuraNotchSecretAccount.didaAccessToken), !token.isEmpty {
+            didaAccessToken = token
+        }
+        if let secret = secretStore.readSecret(account: AuraNotchSecretAccount.didaClientSecret), !secret.isEmpty {
+            didaClientSecret = secret
+        }
+        if settings.didaSync.enabled && !didaAccessToken.isEmpty {
+            didaSyncStatus = "已连接（等待同步）"
+        }
+        isSavingSuppressed = false
+
         let legacyKey = settings.aiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !legacyKey.isEmpty {
-            secretStore.writeSecret(legacyKey, account: AuraNotchSecretAccount.aiAPIKey)
-            writeBundleImmediately()
+            if secretStore.writeSecret(legacyKey, account: AuraNotchSecretAccount.aiAPIKey) {
+                writeBundleImmediately()
+            }
             return
         }
 

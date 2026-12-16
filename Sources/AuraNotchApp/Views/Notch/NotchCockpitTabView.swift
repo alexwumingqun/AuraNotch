@@ -15,17 +15,56 @@ public struct NotchCockpitTabView: View {
             ? CockpitWidgetKind.allCases
             : store.settings.enabledCockpitWidgets
 
-        return HStack(spacing: 10) {
-            ForEach(activeWidgets) { widget in
-                cockpitCard(for: widget)
-                    .frame(
-                        minWidth: store.settings.adaptiveStretchWidgets ? 120 : 168,
-                        maxWidth: store.settings.adaptiveStretchWidgets ? .infinity : 168,
-                        maxHeight: .infinity
-                    )
+        return VStack(spacing: 7) {
+            if let meeting = store.nextMeeting {
+                HStack(spacing: 8) {
+                    Image(systemName: "video.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color(hex: "#38BDF8"))
+                    Text(meeting.isOngoing() ? "进行中" : "\(max(0, meeting.minutesUntilStart())) 分钟后")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(meeting.isOngoing() ? Color(hex: "#10B981") : Color(hex: "#F59E0B"))
+                    Text(meeting.title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .lineLimit(1)
+                    Text("· \(meeting.sourceName)")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    if meeting.meetingURL != nil {
+                        Button("一键入会") {
+                            store.joinMeeting(meeting)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color(hex: "#38BDF8").opacity(0.75)))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(hex: "#38BDF8").opacity(0.14))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(hex: "#38BDF8").opacity(0.3), lineWidth: 0.8))
+                )
             }
-            if !store.settings.adaptiveStretchWidgets {
-                Spacer(minLength: 0)
+
+            HStack(spacing: 10) {
+                ForEach(activeWidgets) { widget in
+                    cockpitCard(for: widget)
+                        .frame(
+                            minWidth: store.settings.adaptiveStretchWidgets ? 120 : 168,
+                            maxWidth: store.settings.adaptiveStretchWidgets ? .infinity : 168,
+                            maxHeight: .infinity
+                        )
+                }
+                if !store.settings.adaptiveStretchWidgets {
+                    Spacer(minLength: 0)
+                }
             }
         }
         .sheet(isPresented: $isExpandedNoteSheetPresented) {
@@ -493,10 +532,14 @@ public struct NotchCockpitTabView: View {
         }
     }
 
-    private static func formattedMonthHeader(_ date: Date) -> String {
+    private static let monthHeaderFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "zh_CN")
         df.dateFormat = "yyyy年M月"
-        return df.string(from: date)
+        return df
+    }()
+
+    private static func formattedMonthHeader(_ date: Date) -> String {
+        monthHeaderFormatter.string(from: date)
     }
 }

@@ -12,6 +12,8 @@ public protocol SecretStorage: Sendable {
 
 public enum AuraNotchSecretAccount {
     public static let aiAPIKey = "ai_api_key"
+    public static let didaAccessToken = "dida_access_token"
+    public static let didaClientSecret = "dida_client_secret"
 }
 
 /// Native macOS Keychain implementation backed by Security.framework (zero third-party dependencies).

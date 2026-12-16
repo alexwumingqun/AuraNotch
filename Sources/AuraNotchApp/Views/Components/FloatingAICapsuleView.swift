@@ -4,6 +4,7 @@ import AuraNotchCore
 public struct FloatingAICapsuleView: View {
     @ObservedObject public var store: AuraNotchStore
     @State private var queryText: String = ""
+    @FocusState private var isInputFocused: Bool
 
     public init(store: AuraNotchStore) {
         self.store = store
@@ -31,8 +32,17 @@ public struct FloatingAICapsuleView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.white)
+                    .focused($isInputFocused)
                     .onSubmit {
                         submitQuery()
+                    }
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            isInputFocused = true
+                        }
+                    }
+                    .onExitCommand {
+                        store.isFloatingAICapsuleVisible = false
                     }
 
                 Menu {
@@ -54,6 +64,61 @@ public struct FloatingAICapsuleView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+
+                if store.settings.selectedAIModel == .openCodeCLI {
+                    Menu {
+                        Button {
+                            store.settings.openCode.modelOverride = ""
+                        } label: {
+                            HStack {
+                                Text("默认模型")
+                                if store.settings.openCode.modelOverride.isEmpty {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        if !store.groupedOpenCodeModels.isEmpty {
+                            Divider()
+                            ForEach(store.groupedOpenCodeModels, id: \.provider) { group in
+                                Menu(group.provider) {
+                                    ForEach(group.models, id: \.self) { modelId in
+                                        Button {
+                                            store.settings.openCode.modelOverride = modelId
+                                        } label: {
+                                            HStack {
+                                                Text(modelId.split(separator: "/").dropFirst().joined(separator: "/"))
+                                                if store.settings.openCode.modelOverride == modelId {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("刷新模型列表") {
+                            Task { await store.refreshOpenCodeModels() }
+                        }
+                    } label: {
+                        Text(store.settings.openCode.modelOverride.isEmpty
+                             ? "默认模型"
+                             : String(store.settings.openCode.modelOverride.split(separator: "/").last ?? Substring(store.settings.openCode.modelOverride)))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .onAppear {
+                        if store.availableOpenCodeModels.isEmpty {
+                            Task { await store.refreshOpenCodeModels() }
+                        }
+                    }
+                }
 
                 Button {
                     submitQuery()

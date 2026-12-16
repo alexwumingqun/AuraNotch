@@ -30,6 +30,7 @@ ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$ZIP_OUTPUT"
 # 4. 生成标准 macOS 拖拽安装镜像 (.dmg)
 echo "💿 正在创建 DMG 镜像安装包..."
 DMG_STAGING="/tmp/AuraNotch_dmg_staging_$$"
+trap 'rm -rf "$DMG_STAGING"' EXIT
 rm -rf "$DMG_STAGING"
 mkdir -p "$DMG_STAGING"
 
@@ -41,8 +42,6 @@ hdiutil create -volname "AuraNotch · 流光岛" \
     -ov -format UDZO \
     -imagekey zlib-level=9 \
     "$DMG_OUTPUT"
-
-rm -rf "$DMG_STAGING"
 
 # 5. 计算 SHA256 校验和
 echo "🔐 计算 SHA-256 校验码..."

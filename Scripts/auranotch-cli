@@ -7,8 +7,25 @@ urlencode() {
     python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
 }
 
+read_bridge_token() {
+    local token_file="${HOME}/.config/auranotch/bridge.token"
+    if [ -r "$token_file" ]; then
+        tr -d '[:space:]' < "$token_file"
+    fi
+}
+
 open_url() {
-    open -g "$1" 2>/dev/null || open "$1"
+    local url="$1"
+    local token
+    token="$(read_bridge_token)"
+    if [ -n "$token" ]; then
+        if [[ "$url" == *"?"* ]]; then
+            url="${url}&token=$(urlencode "$token")"
+        else
+            url="${url}?token=$(urlencode "$token")"
+        fi
+    fi
+    open -g "$url"
 }
 
 usage() {
@@ -84,10 +101,12 @@ case "$CMD" in
     run)
         TITLE=""
         TASK_ID="cli-$$"
+        SHOW_ARGS=0
         while [ $# -gt 0 ]; do
             case "$1" in
                 --title) TITLE="${2:?Missing --title value}"; shift 2 ;;
                 --id) TASK_ID="${2:?Missing --id value}"; shift 2 ;;
+                --show-args) SHOW_ARGS=1; shift ;;
                 --) shift; break ;;
                 *) break ;;
             esac
@@ -96,10 +115,15 @@ case "$CMD" in
             echo "Missing command to run after --" >&2
             exit 1
         fi
-        [ -z "$TITLE" ] && TITLE="$1"
+        [ -z "$TITLE" ] && TITLE="$(basename "$1")"
 
         START_TS=$(date +%s)
-        open_url "auranotch://progress?id=$(urlencode "$TASK_ID")&title=$(urlencode "$TITLE")&subtitle=$(urlencode "Running: $*")&state=running"
+        if [ "$SHOW_ARGS" -eq 1 ]; then
+            RUN_SUBTITLE="Running: $*"
+        else
+            RUN_SUBTITLE="Running: $(basename "$1") ($(( $# - 1 )) args)"
+        fi
+        open_url "auranotch://progress?id=$(urlencode "$TASK_ID")&title=$(urlencode "$TITLE")&subtitle=$(urlencode "$RUN_SUBTITLE")&state=running"
 
         set +e
         "$@"

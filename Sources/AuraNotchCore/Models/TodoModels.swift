@@ -105,6 +105,142 @@ public enum CalendarViewSpan: String, CaseIterable, Codable, Identifiable, Senda
     }
 }
 
+public enum TodoSyncSource: String, CaseIterable, Codable, Identifiable, Sendable {
+    case local = "local"
+    case dida365 = "dida365"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .local: return "本地"
+        case .dida365: return "滴答清单"
+        }
+    }
+}
+
+public enum DidaRegion: String, CaseIterable, Codable, Identifiable, Sendable {
+    case china = "china"
+    case international = "international"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .china: return "国内版 (dida365.com)"
+        case .international: return "国际版 (ticktick.com)"
+        }
+    }
+
+    public var apiBaseURL: String {
+        switch self {
+        case .china: return "https://api.dida365.com/open/v1"
+        case .international: return "https://api.ticktick.com/open/v1"
+        }
+    }
+
+    public var oauthAuthorizeURL: String {
+        switch self {
+        case .china: return "https://dida365.com/oauth/authorize"
+        case .international: return "https://ticktick.com/oauth/authorize"
+        }
+    }
+
+    public var oauthTokenURL: String {
+        switch self {
+        case .china: return "https://dida365.com/oauth/token"
+        case .international: return "https://ticktick.com/oauth/token"
+        }
+    }
+
+    public var developerPortalURL: String {
+        switch self {
+        case .china: return "https://developer.dida365.com/manage"
+        case .international: return "https://developer.ticktick.com/manage"
+        }
+    }
+}
+
+public struct DidaProject: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var color: String?
+    public var closed: Bool
+
+    public init(id: String, name: String, color: String? = nil, closed: Bool = false) {
+        self.id = id
+        self.name = name
+        self.color = color
+        self.closed = closed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "未命名清单"
+        self.color = try c.decodeIfPresent(String.self, forKey: .color)
+        self.closed = try c.decodeIfPresent(Bool.self, forKey: .closed) ?? false
+    }
+}
+
+public struct DidaSyncConfig: Codable, Equatable, Sendable {
+    public static let oauthLoopbackPort: UInt16 = 18765
+    public static let oauthRedirectURI = "http://127.0.0.1:18765/callback"
+
+    public var enabled: Bool
+    public var region: DidaRegion
+    public var clientId: String
+    /// Auto sync interval in minutes (`0` = manual only, `1...60` = periodic).
+    public var syncIntervalMinutes: Int
+    public var includeInbox: Bool
+    /// Empty means sync all active projects; non-empty restricts sync to the selected project IDs.
+    public var selectedProjectIds: [String]
+    /// Target project ID when creating new todos in AuraNotch (empty = Inbox).
+    public var defaultProjectId: String
+    public var autoPushNewTodos: Bool
+    public var autoSyncCompletion: Bool
+    public var autoSyncDeletion: Bool
+
+    public init(
+        enabled: Bool = false,
+        region: DidaRegion = .china,
+        clientId: String = "",
+        syncIntervalMinutes: Int = 5,
+        includeInbox: Bool = true,
+        selectedProjectIds: [String] = [],
+        defaultProjectId: String = "",
+        autoPushNewTodos: Bool = true,
+        autoSyncCompletion: Bool = true,
+        autoSyncDeletion: Bool = false
+    ) {
+        self.enabled = enabled
+        self.region = region
+        self.clientId = clientId
+        self.syncIntervalMinutes = min(max(syncIntervalMinutes, 0), 60)
+        self.includeInbox = includeInbox
+        self.selectedProjectIds = selectedProjectIds
+        self.defaultProjectId = defaultProjectId
+        self.autoPushNewTodos = autoPushNewTodos
+        self.autoSyncCompletion = autoSyncCompletion
+        self.autoSyncDeletion = autoSyncDeletion
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = DidaSyncConfig()
+        self.enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? d.enabled
+        self.region = (try? c.decodeIfPresent(DidaRegion.self, forKey: .region)) ?? d.region
+        self.clientId = (try? c.decodeIfPresent(String.self, forKey: .clientId)) ?? d.clientId
+        self.syncIntervalMinutes = min(max((try? c.decodeIfPresent(Int.self, forKey: .syncIntervalMinutes)) ?? d.syncIntervalMinutes, 0), 60)
+        self.includeInbox = (try? c.decodeIfPresent(Bool.self, forKey: .includeInbox)) ?? d.includeInbox
+        self.selectedProjectIds = (try? c.decodeIfPresent([String].self, forKey: .selectedProjectIds)) ?? d.selectedProjectIds
+        self.defaultProjectId = (try? c.decodeIfPresent(String.self, forKey: .defaultProjectId)) ?? d.defaultProjectId
+        self.autoPushNewTodos = (try? c.decodeIfPresent(Bool.self, forKey: .autoPushNewTodos)) ?? d.autoPushNewTodos
+        self.autoSyncCompletion = (try? c.decodeIfPresent(Bool.self, forKey: .autoSyncCompletion)) ?? d.autoSyncCompletion
+        self.autoSyncDeletion = (try? c.decodeIfPresent(Bool.self, forKey: .autoSyncDeletion)) ?? d.autoSyncDeletion
+    }
+}
+
 public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var title: String
@@ -118,9 +254,16 @@ public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
     public var estimatedPomodoros: Int
     public var completedPomodoros: Int
     public var isExpandedInIsland: Bool
+    public var externalSource: TodoSyncSource?
+    public var externalTaskId: String?
+    public var externalProjectId: String?
 
     public var isCompleted: Bool {
         status == .completed
+    }
+
+    public var isFromDida: Bool {
+        externalSource == .dida365 && externalTaskId != nil
     }
 
     public init(
@@ -135,7 +278,10 @@ public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
         completedAt: Date? = nil,
         estimatedPomodoros: Int = 2,
         completedPomodoros: Int = 0,
-        isExpandedInIsland: Bool = false
+        isExpandedInIsland: Bool = false,
+        externalSource: TodoSyncSource? = nil,
+        externalTaskId: String? = nil,
+        externalProjectId: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -149,6 +295,28 @@ public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
         self.estimatedPomodoros = estimatedPomodoros
         self.completedPomodoros = completedPomodoros
         self.isExpandedInIsland = isExpandedInIsland
+        self.externalSource = externalSource
+        self.externalTaskId = externalTaskId
+        self.externalProjectId = externalProjectId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        self.categoryTag = try c.decodeIfPresent(String.self, forKey: .categoryTag) ?? "工作"
+        self.priority = (try? c.decode(TodoPriority.self, forKey: .priority)) ?? .medium
+        self.status = (try? c.decode(TodoStatus.self, forKey: .status)) ?? .backlog
+        self.dueDate = try c.decodeIfPresent(Date.self, forKey: .dueDate) ?? Date()
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
+        self.estimatedPomodoros = max(1, try c.decodeIfPresent(Int.self, forKey: .estimatedPomodoros) ?? 2)
+        self.completedPomodoros = max(0, try c.decodeIfPresent(Int.self, forKey: .completedPomodoros) ?? 0)
+        self.isExpandedInIsland = try c.decodeIfPresent(Bool.self, forKey: .isExpandedInIsland) ?? false
+        self.externalSource = try? c.decodeIfPresent(TodoSyncSource.self, forKey: .externalSource)
+        self.externalTaskId = try c.decodeIfPresent(String.self, forKey: .externalTaskId)
+        self.externalProjectId = try c.decodeIfPresent(String.self, forKey: .externalProjectId)
     }
 }
 
@@ -198,7 +366,7 @@ public struct CalendarDayCheckInCell: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct CalendarGridGenerator {
+public struct CalendarGridGenerator: Sendable {
     private static let weekdayLabels = ["日", "一", "二", "三", "四", "五", "六"]
 
     public static func generateCells(
@@ -268,7 +436,7 @@ public struct CalendarGridGenerator {
             dayNumber: dayNum,
             weekdayShortName: weekdayLabels[weekdayIdx],
             isCurrentMonth: isCurrentMonth,
-            isToday: calendar.isDateInToday(date),
+            isToday: calendar.isDate(date, inSameDayAs: referenceDate),
             completedTasksCount: completedCount,
             totalTasksCount: matchingTodos.count,
             focusMinutes: focusMins

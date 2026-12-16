@@ -3,7 +3,7 @@ import SwiftUI
 import AuraNotchCore
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     public let store = AuraNotchStore()
     private var notchController: NotchWindowController?
     private var aiCapsuleController: FloatingAICapsuleController?
@@ -43,8 +43,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
+        if studioWindow?.isVisible != true {
             openStudioWindow()
+        } else {
+            studioWindow?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
         }
         return true
     }
@@ -71,11 +74,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "AuraNotch - 灵动效率岛控制台"
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.center()
         window.contentView = NSHostingView(rootView: StudioMainWindowView(store: store))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         self.studioWindow = window
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, closing === studioWindow {
+            closing.contentView = nil
+            studioWindow = nil
+        }
     }
 
     private func setupMenuBarStatusItem() {
@@ -104,8 +115,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         musicItem.target = self
         menu.addItem(musicItem)
 
-        let aiItem = NSMenuItem(title: "唤起桌面 AI 悬浮胶囊 (⌥+1)", action: #selector(toggleAICapsuleMenuAction), keyEquivalent: "1")
-        aiItem.keyEquivalentModifierMask = [.option]
+        let aiItem = NSMenuItem(title: "唤起桌面 AI 悬浮胶囊 (⌥+1)", action: #selector(toggleAICapsuleMenuAction), keyEquivalent: "")
         aiItem.target = self
         menu.addItem(aiItem)
 

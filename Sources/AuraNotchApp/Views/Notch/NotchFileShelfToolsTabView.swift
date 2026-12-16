@@ -4,8 +4,16 @@ import UniformTypeIdentifiers
 import AuraNotchCore
 
 public struct NotchFileShelfToolsTabView: View {
+    private enum ShelfSubTab: String, CaseIterable {
+        case files = "文件暂存"
+        case clipboard = "剪贴板历史"
+    }
+
     @ObservedObject public var store: AuraNotchStore
     @State private var isDropTargeted: Bool = false
+    @State private var isAirDropTargeted: Bool = false
+    @State private var activeSubTab: ShelfSubTab = .files
+    @State private var clipboardSearch: String = ""
     @State private var selectedPhotoThemeIndex: Int = 0
 
     private let photoMoments: [(title: String, subtitle: String, gradient: [Color], symbol: String)] = [
@@ -25,11 +33,44 @@ public struct NotchFileShelfToolsTabView: View {
             }
         } else {
             HStack(spacing: 12) {
-                // Left: File Shelf & Format Converter / ZIP Archiver
-                fileShelfContainer
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Left: File Shelf / Clipboard History switcher
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        ForEach(ShelfSubTab.allCases, id: \.self) { tab in
+                            Button {
+                                activeSubTab = tab
+                            } label: {
+                                Text(tab == .files ? "文件暂存 (\(store.fileShelfItems.count))" : "剪贴板 (\(store.clipboardHistory.count))")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(activeSubTab == tab ? .white : .white.opacity(0.6))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        Capsule().fill(activeSubTab == tab ? Color(hex: "#38BDF8").opacity(0.32) : Color.white.opacity(0.08))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
 
-                // Right: Utility Mini-Pod (Camera Mirror + Photo Memory Frame)
+                        if let banner = store.shelfStatusBanner {
+                            Text(banner)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(Color(hex: "#10B981"))
+                                .lineLimit(1)
+                        }
+
+                        Spacer()
+                    }
+
+                    if activeSubTab == .files {
+                        fileShelfContainer
+                    } else {
+                        clipboardHistoryContainer
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Right: Utility Mini-Pod (AirDrop Dropzone + Camera Mirror + Photo Memory Frame)
                 utilityPodContainer
                     .frame(width: 215)
             }
@@ -39,16 +80,9 @@ public struct NotchFileShelfToolsTabView: View {
     private var fileShelfContainer: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                Label("刘海文件暂存箱 (\(store.fileShelfItems.count))", systemImage: "tray.and.arrow.down.fill")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(Color(hex: "#38BDF8"))
-
-                if let banner = store.shelfStatusBanner {
-                    Text(banner)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(Color(hex: "#10B981"))
-                        .lineLimit(1)
-                }
+                Label("拖拽文件暂存 · 转换 · 归档", systemImage: "tray.and.arrow.down.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.75))
 
                 Spacer()
 
@@ -150,7 +184,7 @@ public struct NotchFileShelfToolsTabView: View {
 
     private func shelfItemRow(_ item: FileShelfItem) -> some View {
         HStack(spacing: 8) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.filePath))
+            Image(nsImage: WorkspaceIconCache.shared.icon(forFile: item.filePath))
                 .resizable()
                 .frame(width: 24, height: 24)
 
@@ -206,6 +240,16 @@ public struct NotchFileShelfToolsTabView: View {
             .help("打开预览")
 
             Button {
+                store.sendFilesViaAirDrop(urls: [URL(fileURLWithPath: item.filePath)])
+            } label: {
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(hex: "#38BDF8"))
+            }
+            .buttonStyle(.plain)
+            .help("通过 AirDrop 隔空投送此文件")
+
+            Button {
                 store.removeShelfItem(item.id)
             } label: {
                 Image(systemName: "xmark.circle.fill")
@@ -226,6 +270,46 @@ public struct NotchFileShelfToolsTabView: View {
         let moment = photoMoments[selectedPhotoThemeIndex % photoMoments.count]
 
         return VStack(spacing: 8) {
+            // 0. Native AirDrop Drop Zone
+            Button {
+                let urls = store.fileShelfItems.map { URL(fileURLWithPath: $0.filePath) }
+                store.sendFilesViaAirDrop(urls: urls)
+            } label: {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(hex: "#38BDF8").opacity(isAirDropTargeted ? 0.45 : 0.22))
+                            .frame(width: 28, height: 28)
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color(hex: "#38BDF8"))
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(isAirDropTargeted ? "松手立即 AirDrop 投送" : "AirDrop 隔空投送")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                        Text("拖入文件或点击投送暂存箱")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    Spacer()
+                }
+                .padding(7)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isAirDropTargeted ? Color(hex: "#38BDF8").opacity(0.22) : Color.white.opacity(0.07))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(isAirDropTargeted ? Color(hex: "#38BDF8") : Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .onDrop(of: [.fileURL], isTargeted: $isAirDropTargeted) { providers in
+                handleAirDropProviders(providers)
+                return true
+            }
+
             // 1. Camera Vanity Mirror Trigger Button
             Button {
                 store.isCameraMirrorActive = true
@@ -301,6 +385,129 @@ public struct NotchFileShelfToolsTabView: View {
                 .padding(9)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var clipboardHistoryContainer: some View {
+        let query = clipboardSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = store.clipboardHistory.filter { item in
+            query.isEmpty || item.text.lowercased().contains(query)
+        }
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                TextField("搜索剪贴板历史…", text: $clipboardSearch)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.08)))
+
+                if !store.clipboardHistory.isEmpty {
+                    Button("清空") {
+                        store.clearClipboardHistory()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#EF4444"))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(Capsule().fill(Color(hex: "#EF4444").opacity(0.16)))
+                    .help("清空未置顶记录（保留置顶项）")
+                }
+            }
+
+            if filtered.isEmpty {
+                VStack(spacing: 4) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color(hex: "#38BDF8").opacity(0.75))
+                    Text(query.isEmpty ? "复制文字后自动记录（自动跳过密码管理器）" : "未找到匹配的剪贴板记录")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        ForEach(filtered) { item in
+                            HStack(spacing: 6) {
+                                Button {
+                                    store.copyClipboardItem(item)
+                                } label: {
+                                    Text(item.text.replacingOccurrences(of: "\n", with: " "))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                                .help("点击复制纯文本")
+
+                                Button {
+                                    store.togglePinClipboardItem(item.id)
+                                } label: {
+                                    Image(systemName: item.isPinned ? "pin.fill" : "pin")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(item.isPinned ? Color(hex: "#F59E0B") : .white.opacity(0.45))
+                                }
+                                .buttonStyle(.plain)
+                                .help(item.isPinned ? "取消置顶" : "置顶保留")
+
+                                Button {
+                                    store.sendClipboardItemToAI(item)
+                                } label: {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(Color(hex: "#A855F7"))
+                                }
+                                .buttonStyle(.plain)
+                                .help("发给 AI 协作处理")
+
+                                Button {
+                                    store.deleteClipboardItem(item.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(.white.opacity(0.4))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(item.isPinned ? 0.09 : 0.05)))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private func handleAirDropProviders(_ providers: [NSItemProvider]) {
+        for provider in providers {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                var resolvedURL: URL?
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    resolvedURL = url
+                } else if let url = item as? URL {
+                    resolvedURL = url
+                }
+                if let validURL = resolvedURL {
+                    Task { @MainActor in
+                        store.sendFilesViaAirDrop(urls: [validURL])
+                    }
+                }
+            }
         }
     }
 

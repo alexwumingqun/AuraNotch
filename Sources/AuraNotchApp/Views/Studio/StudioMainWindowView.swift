@@ -8,6 +8,7 @@ public struct StudioMainWindowView: View {
     @State private var newKanbanTodoTitle: String = ""
     @State private var newKanbanTodoCategory: String = "工作"
     @State private var newKanbanTodoPriority: TodoPriority = .high
+    @State private var showDidaOAuthConfig: Bool = false
 
     public init(store: AuraNotchStore) {
         self.store = store
@@ -330,7 +331,7 @@ public struct StudioMainWindowView: View {
 
                 // Pet, Pull-cord & Multi-Screen Dimensions
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("萌宠散步、吊绳与多屏幕尺寸精调", systemImage: "Pawprint.fill")
+                    Label("萌宠散步、吊绳与多屏幕尺寸精调", systemImage: "pawprint.fill")
                         .font(.system(size: 14, weight: .bold))
 
                     Picker("灵动岛散步宠物", selection: $store.settings.notchPetStyle) {
@@ -393,6 +394,9 @@ public struct StudioMainWindowView: View {
             HStack(spacing: 10) {
                 TextField("添加新的待办事项到看板与刘海岛…", text: $newKanbanTodoTitle)
                     .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        addKanbanTodoIfNonEmpty()
+                    }
                 TextField("分类标签", text: $newKanbanTodoCategory)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 110)
@@ -403,17 +407,19 @@ public struct StudioMainWindowView: View {
                 }
                 .frame(width: 140)
                 Button("添加任务") {
-                    store.addTodo(
-                        title: newKanbanTodoTitle,
-                        categoryTag: newKanbanTodoCategory,
-                        priority: newKanbanTodoPriority
-                    )
-                    newKanbanTodoTitle = ""
+                    addKanbanTodoIfNonEmpty()
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(newKanbanTodoTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(16)
             .background(studioCardSurface)
+
+            // Third-Party Todo Sync: Dida365 / TickTick Configurable Card
+            didaSyncConfigCard
+
+            // WeCom ICS & macOS Calendar Meetings Sync Card
+            wecomMeetingsConfigCard
 
             // 3-Column Kanban Board ("以看板管理")
             HStack(alignment: .top, spacing: 14) {
@@ -487,6 +493,259 @@ public struct StudioMainWindowView: View {
             .padding(16)
             .background(studioCardSurface)
         }
+    }
+
+    private func addKanbanTodoIfNonEmpty() {
+        let trimmed = newKanbanTodoTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        store.addTodo(
+            title: trimmed,
+            categoryTag: newKanbanTodoCategory,
+            priority: newKanbanTodoPriority
+        )
+        newKanbanTodoTitle = ""
+    }
+
+    private var didaSyncConfigCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("滴答清单 (Dida365 / TickTick) 双向同步", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(hex: "#38BDF8"))
+                Spacer()
+                Text(store.didaSyncStatus)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.65))
+                Toggle("启用同步", isOn: $store.settings.didaSync.enabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                Button {
+                    Task { await store.syncWithDida(manual: true) }
+                } label: {
+                    Label(store.isDidaSyncing ? "同步中…" : "立即同步", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isDidaSyncing || store.didaAccessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if store.settings.didaSync.enabled {
+                Divider().background(Color.white.opacity(0.1))
+
+                HStack(spacing: 14) {
+                    Picker("服务区域", selection: $store.settings.didaSync.region) {
+                        ForEach(DidaRegion.allCases) { region in
+                            Text(region.displayName).tag(region)
+                        }
+                    }
+                    .frame(width: 260)
+
+                    Picker("自动同步间隔", selection: $store.settings.didaSync.syncIntervalMinutes) {
+                        Text("仅手动同步").tag(0)
+                        Text("每 2 分钟").tag(2)
+                        Text("每 5 分钟").tag(5)
+                        Text("每 10 分钟").tag(10)
+                        Text("每 15 分钟").tag(15)
+                        Text("每 30 分钟").tag(30)
+                    }
+                    .frame(width: 210)
+
+                    Spacer()
+                }
+
+                // Direct Bearer Access Token (Stored exclusively in macOS Keychain)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Access Token（仅加密存于 macOS Keychain）")
+                            .font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Button(showDidaOAuthConfig ? "收起 OAuth2 授权配置" : "使用 OAuth2 一键授权 ▸") {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showDidaOAuthConfig.toggle()
+                            }
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11.5))
+                    }
+
+                    HStack(spacing: 8) {
+                        SecureField("粘贴滴答清单 Open API Access Token…", text: $store.didaAccessToken)
+                            .textFieldStyle(.roundedBorder)
+                        if !store.didaAccessToken.isEmpty {
+                            Button("清除 Token") {
+                                store.didaAccessToken = ""
+                                store.didaSyncStatus = "Token 已清除"
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+
+                if showDidaOAuthConfig {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            TextField("Client ID", text: $store.settings.didaSync.clientId)
+                                .textFieldStyle(.roundedBorder)
+                            SecureField("Client Secret（存 Keychain）", text: $store.didaClientSecret)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        HStack(spacing: 10) {
+                            Text("回调地址：\(DidaSyncConfig.oauthRedirectURI)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.7))
+                            Button("复制回调地址") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(DidaSyncConfig.oauthRedirectURI, forType: .string)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            if let devURL = URL(string: store.settings.didaSync.region.developerPortalURL) {
+                                Link("打开开发者中心", destination: devURL)
+                                    .font(.system(size: 11.5))
+                            }
+
+                            Spacer()
+
+                            Button("打开浏览器一键授权") {
+                                store.beginDidaOAuthInBrowser()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(store.settings.didaSync.clientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.white.opacity(0.04))
+                    )
+                }
+
+                // Bidirectional Sync Behavior Toggles
+                HStack(spacing: 18) {
+                    Toggle("包含收集箱 (Inbox)", isOn: $store.settings.didaSync.includeInbox)
+                    Toggle("新建待办自动推送", isOn: $store.settings.didaSync.autoPushNewTodos)
+                    Toggle("勾选完成自动回写", isOn: $store.settings.didaSync.autoSyncCompletion)
+                    Toggle("删除时同步删除远端", isOn: $store.settings.didaSync.autoSyncDeletion)
+                }
+                .font(.system(size: 12))
+
+                // Project Filter & Default Target Project (shown once projects are fetched)
+                if !store.didaProjects.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("同步清单范围（不选则默认同步全部清单）：")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.75))
+                            Spacer()
+                            Picker("新建默认写入清单", selection: $store.settings.didaSync.defaultProjectId) {
+                                Text("收集箱 (Inbox)").tag("")
+                                ForEach(store.didaProjects) { project in
+                                    Text(project.name).tag(project.id)
+                                }
+                            }
+                            .frame(width: 240)
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(store.didaProjects) { project in
+                                    let selected = store.settings.didaSync.selectedProjectIds.contains(project.id)
+                                    Button {
+                                        store.toggleDidaSelectedProject(project.id)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 10))
+                                            Text(project.name)
+                                                .font(.system(size: 11, weight: .medium))
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            Capsule().fill(selected ? Color(hex: "#38BDF8").opacity(0.28) : Color.white.opacity(0.08))
+                                        )
+                                        .foregroundStyle(selected ? .white : .white.opacity(0.72))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(studioCardSurface)
+    }
+
+    private var wecomMeetingsConfigCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("企业微信日程与会议接入（ICS 订阅 / macOS 系统日历）", systemImage: "video.badge.checkmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(hex: "#38BDF8"))
+                Spacer()
+                Text("已加载 \(store.upcomingMeetings.count) 场日程")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.65))
+                Button {
+                    Task { await store.refreshMeetings() }
+                } label: {
+                    Label(store.isRefreshingMeetings ? "刷新中…" : "立即同步日程", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(store.isRefreshingMeetings)
+            }
+
+            HStack(spacing: 12) {
+                Toggle("读取 macOS 系统日历（含已同步的企业微信日历）", isOn: $store.settings.enableSystemCalendarSync)
+                    .onChange(of: store.settings.enableSystemCalendarSync) { _, enabled in
+                        if enabled {
+                            Task { await store.refreshMeetings() }
+                        }
+                    }
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                TextField("粘贴企业微信日历 ICS 订阅链接（https:// 或 webcal://，留空则仅读系统日历）", text: $store.settings.wecomICSURL)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            if !store.upcomingMeetings.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(store.upcomingMeetings.prefix(4)) { ev in
+                        HStack(spacing: 8) {
+                            Text(ev.isOngoing() ? "进行中" : "\(max(0, ev.minutesUntilStart())) 分钟后")
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(ev.isOngoing() ? Color(hex: "#10B981") : Color(hex: "#F59E0B"))
+                            Text(ev.title)
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("(\(ev.sourceName))")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(0.55))
+                            Spacer()
+                            if ev.meetingURL != nil {
+                                Button("一键入会") {
+                                    store.joinMeeting(ev)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(studioCardSurface)
     }
 
     private func kanbanColumn(for status: TodoStatus) -> some View {
@@ -648,11 +907,128 @@ public struct StudioMainWindowView: View {
                     }
                 }
 
-                HStack(spacing: 12) {
-                    TextField("API Base URL (如 https://api.deepseek.com/v1)", text: $store.settings.customAIBaseURL)
-                        .textFieldStyle(.roundedBorder)
-                    SecureField("API Key（安全存储于 macOS 钥匙串 Keychain）", text: $store.settings.aiAPIKey)
-                        .textFieldStyle(.roundedBorder)
+                if store.settings.selectedAIModel == .openCodeCLI {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("OpenCode 本机代理配置（免 API Key，直接复用本机 OpenCode）", systemImage: "terminal.fill")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(Color(hex: "#22C55E"))
+                            Spacer()
+                            if let detected = store.detectedOpenCodePath {
+                                Text("已检测到：\(detected)")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(Color(hex: "#22C55E"))
+                                    .lineLimit(1)
+                            } else {
+                                Text("未检测到 opencode，请手动填写路径")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Color(hex: "#F59E0B"))
+                            }
+                        }
+
+                        HStack(spacing: 10) {
+                            TextField("opencode 路径（留空自动探测）", text: $store.settings.openCode.executablePath)
+                                .textFieldStyle(.roundedBorder)
+                            TextField("工作目录（留空默认用户主目录）", text: $store.settings.openCode.workingDirectory)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        HStack(spacing: 10) {
+                            Menu {
+                                Button {
+                                    store.settings.openCode.modelOverride = ""
+                                } label: {
+                                    HStack {
+                                        Text("跟随 OpenCode 默认模型")
+                                        if store.settings.openCode.modelOverride.isEmpty {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                                if !store.groupedOpenCodeModels.isEmpty {
+                                    Divider()
+                                    ForEach(store.groupedOpenCodeModels, id: \.provider) { group in
+                                        Menu(group.provider) {
+                                            ForEach(group.models, id: \.self) { modelId in
+                                                Button {
+                                                    store.settings.openCode.modelOverride = modelId
+                                                } label: {
+                                                    HStack {
+                                                        Text(modelId)
+                                                        if store.settings.openCode.modelOverride == modelId {
+                                                            Image(systemName: "checkmark")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "cpu")
+                                    Text(store.settings.openCode.modelOverride.isEmpty ? "跟随 OpenCode 默认模型" : store.settings.openCode.modelOverride)
+                                        .lineLimit(1)
+                                }
+                                .frame(minWidth: 210, alignment: .leading)
+                            }
+                            .onAppear {
+                                if store.availableOpenCodeModels.isEmpty {
+                                    Task { await store.refreshOpenCodeModels() }
+                                }
+                            }
+
+                            Button {
+                                Task { await store.refreshOpenCodeModels() }
+                            } label: {
+                                Label(
+                                    store.isLoadingOpenCodeModels
+                                        ? "加载中…"
+                                        : "刷新模型 (\(store.availableOpenCodeModels.count))",
+                                    systemImage: "arrow.clockwise"
+                                )
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(store.isLoadingOpenCodeModels)
+
+                            TextField("指定 Agent（可选）", text: $store.settings.openCode.agentName)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        HStack(spacing: 16) {
+                            Toggle("多轮对话复用同一 Session", isOn: $store.settings.openCode.persistSession)
+                            Toggle("自动批准非拒绝权限 (--auto)", isOn: $store.settings.openCode.autoApprove)
+                            Spacer()
+                            if let sid = store.openCodeSessionId {
+                                Text("Session: \(sid.prefix(12))…")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.6))
+                                Button("重置会话") {
+                                    store.resetOpenCodeSession()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        .font(.system(size: 12))
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(hex: "#22C55E").opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color(hex: "#22C55E").opacity(0.25), lineWidth: 1)
+                            )
+                    )
+                } else {
+                    HStack(spacing: 12) {
+                        TextField("API Base URL (如 https://api.deepseek.com/v1)", text: $store.settings.customAIBaseURL)
+                            .textFieldStyle(.roundedBorder)
+                        SecureField("API Key（安全存储于 macOS 钥匙串 Keychain）", text: $store.settings.aiAPIKey)
+                            .textFieldStyle(.roundedBorder)
+                    }
                 }
 
                 Toggle("启用 Option + 1 热键随时唤起桌面 AI 悬浮胶囊", isOn: $store.settings.enableOption1FloatingCapsule)
@@ -708,6 +1084,9 @@ public struct StudioMainWindowView: View {
                 Toggle("开启久坐起立提醒 (间隔 \(store.settings.sedentaryIntervalMinutes) 分钟)", isOn: $store.settings.enableSedentaryReminder)
                 Toggle("开启入睡提醒 (每日 \(store.settings.bedtimeHour):00)", isOn: $store.settings.enableBedtimeReminder)
                 Toggle("连接电源充电时触发灵动岛闪充动画", isOn: $store.settings.enableChargingAnimation)
+                Toggle("调节音量 / 屏幕亮度时展示刘海动态进度条 HUD", isOn: $store.settings.enableHardwareHUD)
+                Toggle("蓝牙 / AirPods 连接或断开时展示灵动岛弹窗", isOn: $store.settings.enableBluetoothPopup)
+                Toggle("自动记录剪贴板历史（自动跳过密码管理器敏感内容）", isOn: $store.settings.enableClipboardHistory)
                 Toggle("通知触发时播放清脆提示音效", isOn: $store.settings.notificationSoundEnabled)
             }
             .padding(16)

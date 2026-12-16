@@ -19,6 +19,12 @@ public struct NotchAIChatTabView: View {
         self.store = store
     }
 
+    private var shortOpenCodeModelLabel: String {
+        let raw = store.settings.openCode.modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return "默认模型" }
+        return raw.split(separator: "/").last.map(String.init) ?? raw
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             // Header: Model Selector + Quick Prompt Chips + Clear
@@ -53,6 +59,63 @@ public struct NotchAIChatTabView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+
+                if store.settings.selectedAIModel == .openCodeCLI {
+                    Menu {
+                        Button {
+                            store.settings.openCode.modelOverride = ""
+                        } label: {
+                            HStack {
+                                Text("默认模型")
+                                if store.settings.openCode.modelOverride.isEmpty {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        if !store.groupedOpenCodeModels.isEmpty {
+                            Divider()
+                            ForEach(store.groupedOpenCodeModels, id: \.provider) { group in
+                                Menu(group.provider) {
+                                    ForEach(group.models, id: \.self) { modelId in
+                                        Button {
+                                            store.settings.openCode.modelOverride = modelId
+                                        } label: {
+                                            HStack {
+                                                Text(modelId.split(separator: "/").dropFirst().joined(separator: "/"))
+                                                if store.settings.openCode.modelOverride == modelId {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("刷新模型列表") {
+                            Task { await store.refreshOpenCodeModels() }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "cpu")
+                                .font(.system(size: 9))
+                            Text(shortOpenCodeModelLabel)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .onAppear {
+                        if store.availableOpenCodeModels.isEmpty {
+                            Task { await store.refreshOpenCodeModels() }
+                        }
+                    }
+                }
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
@@ -130,7 +193,7 @@ public struct NotchAIChatTabView: View {
                     Image(systemName: "photo.fill")
                         .font(.system(size: 10))
                         .foregroundStyle(Color(hex: "#38BDF8"))
-                    ForEach(store.pendingAIImageAttachments, id: \.self) { path in
+                    ForEach(Array(store.pendingAIImageAttachments.enumerated()), id: \.offset) { _, path in
                         Text(URL(fileURLWithPath: path).lastPathComponent)
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(.white)
@@ -158,6 +221,18 @@ public struct NotchAIChatTabView: View {
                 }
                 .buttonStyle(.plain)
                 .help("添加或拖拽图片进刘海多模态提问")
+                .onAppear {
+                    if let draft = store.pendingAIDraftPrompt, !draft.isEmpty {
+                        inputPrompt = draft
+                        store.pendingAIDraftPrompt = nil
+                    }
+                }
+                .onChange(of: store.pendingAIDraftPrompt) { _, newDraft in
+                    if let draft = newDraft, !draft.isEmpty {
+                        inputPrompt = draft
+                        store.pendingAIDraftPrompt = nil
+                    }
+                }
 
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)

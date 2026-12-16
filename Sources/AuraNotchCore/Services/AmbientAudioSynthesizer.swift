@@ -1,52 +1,70 @@
 import Foundation
 import AVFoundation
+import os.lock
 
-/// Lock-protected real-time audio energy meter shared safely between the AVAudioSourceNode render thread and MainActor.
+/// Zero-allocation real-time audio energy meter shared safely between the AVAudioSourceNode render thread and MainActor.
+/// Uses `os_unfair_lock_trylock` on the audio render thread so real-time audio never blocks.
 final class AudioSpectrumMeter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var bars: [Double] = [0.18, 0.24, 0.16, 0.28, 0.20, 0.22, 0.15, 0.19]
+    private struct Bars8 {
+        var b0: Double = 0.18
+        var b1: Double = 0.24
+        var b2: Double = 0.16
+        var b3: Double = 0.28
+        var b4: Double = 0.20
+        var b5: Double = 0.22
+        var b6: Double = 0.15
+        var b7: Double = 0.19
+
+        func asArray() -> [Double] {
+            [b0, b1, b2, b3, b4, b5, b6, b7]
+        }
+    }
+
+    private var lock = os_unfair_lock_s()
+    private var bars = Bars8()
 
     func update(rmsLeft: Float, rmsRight: Float, lfo: Float, highFreqEnergy: Float) {
-        // Normalize typical synth amplitude (~0.01...0.10) into expressive 0.18...0.96 bar heights
         let baseL = min(Double(rmsLeft) * 14.0, 0.85)
         let baseR = min(Double(rmsRight) * 14.0, 0.85)
         let hi = min(Double(highFreqEnergy) * 18.0, 0.90)
         let mod = Double(lfo)
 
-        let nextBars: [Double] = [
-            min(max(0.16 + baseL * 0.95, 0.16), 0.96),
-            min(max(0.18 + baseL * 0.80 + mod * 0.24, 0.16), 0.96),
-            min(max(0.16 + (baseL + baseR) * 0.52 + hi * 0.22, 0.16), 0.96),
-            min(max(0.20 + hi * 0.78 + mod * 0.18, 0.16), 0.96),
-            min(max(0.18 + baseR * 0.85 + hi * 0.20, 0.16), 0.96),
-            min(max(0.16 + baseL * 0.65 + (1.0 - mod) * 0.26, 0.16), 0.96),
-            min(max(0.16 + hi * 0.68 + baseR * 0.25, 0.16), 0.96),
-            min(max(0.16 + baseR * 0.92, 0.16), 0.96)
-        ]
+        let next = Bars8(
+            b0: min(max(0.16 + baseL * 0.95, 0.16), 0.96),
+            b1: min(max(0.18 + baseL * 0.80 + mod * 0.24, 0.16), 0.96),
+            b2: min(max(0.16 + (baseL + baseR) * 0.52 + hi * 0.22, 0.16), 0.96),
+            b3: min(max(0.20 + hi * 0.78 + mod * 0.18, 0.16), 0.96),
+            b4: min(max(0.18 + baseR * 0.85 + hi * 0.20, 0.16), 0.96),
+            b5: min(max(0.16 + baseL * 0.65 + (1.0 - mod) * 0.26, 0.16), 0.96),
+            b6: min(max(0.16 + hi * 0.68 + baseR * 0.25, 0.16), 0.96),
+            b7: min(max(0.16 + baseR * 0.92, 0.16), 0.96)
+        )
 
-        lock.lock()
-        bars = nextBars
-        lock.unlock()
+        // Never block the CoreAudio real-time thread; skip sample if contended
+        if os_unfair_lock_trylock(&lock) {
+            bars = next
+            os_unfair_lock_unlock(&lock)
+        }
     }
 
     func snapshot() -> [Double] {
-        lock.lock()
+        os_unfair_lock_lock(&lock)
         let copy = bars
-        lock.unlock()
-        return copy
+        os_unfair_lock_unlock(&lock)
+        return copy.asArray()
     }
 
     func reset() {
-        lock.lock()
-        bars = [0.18, 0.24, 0.16, 0.28, 0.20, 0.22, 0.15, 0.19]
-        lock.unlock()
+        os_unfair_lock_lock(&lock)
+        bars = Bars8()
+        os_unfair_lock_unlock(&lock)
     }
 }
 
 @MainActor
 public final class AmbientAudioSynthesizer {
-    private var engine: AVAudioEngine?
-    private var sourceNode: AVAudioSourceNode?
+    nonisolated(unsafe) private var engine: AVAudioEngine?
+    nonisolated(unsafe) private var sourceNode: AVAudioSourceNode?
     private let meter = AudioSpectrumMeter()
     public private(set) var isRunning: Bool = false
     public var volume: Float = 0.25 {
@@ -58,6 +76,13 @@ public final class AmbientAudioSynthesizer {
     private var currentPreset: AmbientSoundscapePreset = .midnightRain
 
     public init() {}
+
+    deinit {
+        engine?.stop()
+        if let node = sourceNode {
+            engine?.detach(node)
+        }
+    }
 
     /// Returns the latest 8-band real-time audio energy bars measured from synthesized PCM frames.
     public func sampleSpectrumBars() -> [Double]? {
@@ -147,16 +172,10 @@ public final class AmbientAudioSynthesizer {
                 highDiffSum += abs(sampleL - prevSample)
                 prevSample = sampleL
 
-                for buffer in ablPointer {
+                for (channelIndex, buffer) in ablPointer.enumerated() {
                     let buf: UnsafeMutableBufferPointer<Float> = UnsafeMutableBufferPointer(buffer)
                     if frame < buf.count {
-                        buf[frame] = sampleL
-                    }
-                }
-                if ablPointer.count > 1 {
-                    let bufR = UnsafeMutableBufferPointer<Float>(ablPointer[1])
-                    if frame < bufR.count {
-                        bufR[frame] = sampleR
+                        buf[frame] = (channelIndex == 1) ? sampleR : sampleL
                     }
                 }
             }
@@ -181,6 +200,7 @@ public final class AmbientAudioSynthesizer {
             self.sourceNode = node
             self.isRunning = true
         } catch {
+            audioEngine.detach(node)
             self.isRunning = false
         }
     }

@@ -48,6 +48,18 @@ public struct PomodoroConfiguration: Codable, Equatable, Sendable {
         self.playSoundOnCompletion = playSoundOnCompletion
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            focusMinutes: try c.decodeIfPresent(Int.self, forKey: .focusMinutes) ?? 25,
+            shortBreakMinutes: try c.decodeIfPresent(Int.self, forKey: .shortBreakMinutes) ?? 5,
+            longBreakMinutes: try c.decodeIfPresent(Int.self, forKey: .longBreakMinutes) ?? 15,
+            cyclesBeforeLongBreak: try c.decodeIfPresent(Int.self, forKey: .cyclesBeforeLongBreak) ?? 4,
+            autoStartNextPhase: try c.decodeIfPresent(Bool.self, forKey: .autoStartNextPhase) ?? true,
+            playSoundOnCompletion: try c.decodeIfPresent(Bool.self, forKey: .playSoundOnCompletion) ?? true
+        )
+    }
+
     public func durationSeconds(for phase: PomodoroPhase) -> Int {
         switch phase {
         case .focus: return focusMinutes * 60
@@ -79,5 +91,15 @@ public struct PomodoroSessionRecord: Identifiable, Codable, Equatable, Sendable 
         self.linkedTodoId = linkedTodoId
         self.linkedTodoTitle = linkedTodoTitle
         self.completedAt = completedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.phase = (try? c.decode(PomodoroPhase.self, forKey: .phase)) ?? .focus
+        self.durationMinutes = max(1, try c.decodeIfPresent(Int.self, forKey: .durationMinutes) ?? 25)
+        self.linkedTodoId = try c.decodeIfPresent(UUID.self, forKey: .linkedTodoId)
+        self.linkedTodoTitle = try c.decodeIfPresent(String.self, forKey: .linkedTodoTitle)
+        self.completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt) ?? Date()
     }
 }

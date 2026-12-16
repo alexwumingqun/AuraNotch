@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-16
+
+### Added
+- **Bilingual English & Simplified Chinese In-App Localization (`AuraL10n`)**: Zero-dependency Swift 6 concurrency-safe runtime localization following macOS system language automatically (`Follow System` / `English` / `简体中文` live switcher in Studio → Shortcuts & About) across Menu Bar, Notch tabs, Pomodoro, Todos, Update notifications, and Studio Control Center (#7).
+- **Official Homebrew Tap (`wushaonan/homebrew-tap`)**: Install and upgrade via `brew install --cask wushaonan/tap/auranotch`, with `Scripts/update_homebrew_cask.sh` and optional GitHub Release workflow automation (#7).
+- Expanded `AuraNotchCoreTests` to **25** automated test suites.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

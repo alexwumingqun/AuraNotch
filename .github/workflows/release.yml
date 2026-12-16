@@ -41,10 +41,13 @@ jobs:
         run: ./Scripts/package_for_github.sh
 
       - name: Generate SHA256SUMS.txt
+        id: sha
         run: |
           cd build/dist
           shasum -a 256 AuraNotch-*.dmg AuraNotch-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          DMG_SHA="$(shasum -a 256 AuraNotch-v${{ steps.version.outputs.version }}.dmg | awk '{print $1}')"
+          echo "dmg_sha=${DMG_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
@@ -56,3 +59,13 @@ jobs:
             build/dist/AuraNotch-*.dmg
             build/dist/AuraNotch-*.zip
             build/dist/SHA256SUMS.txt
+
+      - name: Update Homebrew Tap Cask (when HOMEBREW_TAP_TOKEN is configured)
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          DMG_SHA: ${{ steps.sha.outputs.dmg_sha }}
+        run: |
+          ./Scripts/update_homebrew_cask.sh "$TAG"

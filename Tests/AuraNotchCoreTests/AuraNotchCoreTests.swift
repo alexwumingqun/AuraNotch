@@ -938,5 +938,31 @@ final class AuraNotchCoreTests: XCTestCase {
         """
         XCTAssertNil(UpdateCheckService.parseGitHubReleaseJSON(Data(untrustedHostJSON.utf8)))
     }
+
+    func testAuraL10nLanguageResolutionAndPersistence() throws {
+        defer { AuraL10n.setLanguage(.system) }
+
+        XCTAssertTrue(AuraL10n.resolvedIsEnglish(for: .english, preferredLanguages: ["zh-Hans-CN"]))
+        XCTAssertFalse(AuraL10n.resolvedIsEnglish(for: .simplifiedChinese, preferredLanguages: ["en-US"]))
+        XCTAssertTrue(AuraL10n.resolvedIsEnglish(for: .system, preferredLanguages: ["en-US"]))
+        XCTAssertFalse(AuraL10n.resolvedIsEnglish(for: .system, preferredLanguages: ["zh-Hans-CN"]))
+
+        AuraL10n.setLanguage(.english)
+        XCTAssertEqual(NotchTab.cockpit.title, "Cockpit")
+        XCTAssertEqual(PomodoroPhase.focus.title, "Focus")
+
+        AuraL10n.setLanguage(.simplifiedChinese)
+        XCTAssertEqual(NotchTab.cockpit.title, "灵动方舱")
+        XCTAssertEqual(PomodoroPhase.focus.title, "深度专注")
+
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_lang_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        store.settings.appLanguage = .english
+        store.saveStateToDisk(immediate: true)
+
+        let reloaded = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        XCTAssertEqual(reloaded.settings.appLanguage, .english)
+    }
 }
 

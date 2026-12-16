@@ -10,10 +10,10 @@ public enum TodoPriority: String, CaseIterable, Codable, Identifiable, Comparabl
 
     public var title: String {
         switch self {
-        case .low: return "普通"
-        case .medium: return "重要"
-        case .high: return "高优"
-        case .urgent: return "紧急"
+        case .low: return AuraL10n.t("普通", en: "Low")
+        case .medium: return AuraL10n.t("重要", en: "Medium")
+        case .high: return AuraL10n.t("高优", en: "High")
+        case .urgent: return AuraL10n.t("紧急", en: "Urgent")
         }
     }
 
@@ -40,9 +40,9 @@ public enum TodoStatus: String, CaseIterable, Codable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .backlog: return "待办计划"
-        case .inProgress: return "进行中"
-        case .completed: return "已完成"
+        case .backlog: return AuraL10n.t("待办计划", en: "Backlog")
+        case .inProgress: return AuraL10n.t("进行中", en: "In Progress")
+        case .completed: return AuraL10n.t("已完成", en: "Completed")
         }
     }
 }
@@ -58,11 +58,11 @@ public enum TodoFilterMode: String, CaseIterable, Codable, Identifiable, Sendabl
 
     public var title: String {
         switch self {
-        case .all: return "全部"
-        case .pending: return "未完成"
-        case .inProgress: return "进行中"
-        case .completed: return "已完成"
-        case .highPriority: return "高优/紧急"
+        case .all: return AuraL10n.t("全部", en: "All")
+        case .pending: return AuraL10n.t("未完成", en: "Pending")
+        case .inProgress: return AuraL10n.t("进行中", en: "Active")
+        case .completed: return AuraL10n.t("已完成", en: "Done")
+        case .highPriority: return AuraL10n.t("高优/紧急", en: "Priority")
         }
     }
 }
@@ -79,12 +79,12 @@ public enum TodoSortOrder: String, CaseIterable, Codable, Identifiable, Sendable
 
     public var title: String {
         switch self {
-        case .priorityDesc: return "优先级最高在前"
-        case .priorityAsc: return "优先级最低在前"
-        case .dueDateAsc: return "截止时间由近到远"
-        case .dueDateDesc: return "截止时间由远到近"
-        case .createdDesc: return "最新创建在前"
-        case .createdAsc: return "最早创建在前"
+        case .priorityDesc: return AuraL10n.t("优先级最高在前", en: "Priority: High → Low")
+        case .priorityAsc: return AuraL10n.t("优先级最低在前", en: "Priority: Low → High")
+        case .dueDateAsc: return AuraL10n.t("截止时间由近到远", en: "Due Date: Soonest")
+        case .dueDateDesc: return AuraL10n.t("截止时间由远到近", en: "Due Date: Latest")
+        case .createdDesc: return AuraL10n.t("最新创建在前", en: "Newest First")
+        case .createdAsc: return AuraL10n.t("最早创建在前", en: "Oldest First")
         }
     }
 }

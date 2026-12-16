@@ -9,9 +9,9 @@ public enum PomodoroPhase: String, CaseIterable, Codable, Identifiable, Sendable
 
     public var title: String {
         switch self {
-        case .focus: return "深度专注"
-        case .shortBreak: return "短休放松"
-        case .longBreak: return "长休充电"
+        case .focus: return AuraL10n.t("深度专注", en: "Focus")
+        case .shortBreak: return AuraL10n.t("短休放松", en: "Short Break")
+        case .longBreak: return AuraL10n.t("长休充电", en: "Long Break")
         }
     }
 

@@ -12,12 +12,12 @@ public enum NotchTab: String, CaseIterable, Codable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .cockpit: return "灵动方舱"
-        case .todoPomodoro: return "待办专注"
-        case .music: return "流光声域"
-        case .shelfTools: return "暂存工具"
-        case .launchpad: return "启动台"
-        case .aiChat: return "AI 协作"
+        case .cockpit: return AuraL10n.t("灵动方舱", en: "Cockpit")
+        case .todoPomodoro: return AuraL10n.t("待办专注", en: "Focus")
+        case .music: return AuraL10n.t("流光声域", en: "Music")
+        case .shelfTools: return AuraL10n.t("暂存工具", en: "Shelf")
+        case .launchpad: return AuraL10n.t("启动台", en: "Apps")
+        case .aiChat: return AuraL10n.t("AI 协作", en: "AI")
         }
     }
 
@@ -58,27 +58,27 @@ public enum StudioSection: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .dashboard: return "灵动方舱与小组件"
-        case .appearance: return "外观与多屏调节"
-        case .todoCalendar: return "待办看板与日历"
-        case .pomodoro: return "番茄工作法与统计"
-        case .musicLyrics: return "流光声域与歌词"
-        case .aiAssistant: return "AI 智能协作"
-        case .notifications: return "实时通知与健康提醒"
-        case .shortcutsAbout: return "快捷指令与关于"
+        case .dashboard: return AuraL10n.t("灵动方舱与小组件", en: "Cockpit & Widgets")
+        case .appearance: return AuraL10n.t("外观与多屏调节", en: "Appearance & Displays")
+        case .todoCalendar: return AuraL10n.t("待办看板与日历", en: "Todos & Calendar")
+        case .pomodoro: return AuraL10n.t("番茄工作法与统计", en: "Pomodoro & Stats")
+        case .musicLyrics: return AuraL10n.t("流光声域与歌词", en: "Music & Lyrics")
+        case .aiAssistant: return AuraL10n.t("AI 智能协作", en: "AI Assistant")
+        case .notifications: return AuraL10n.t("实时通知与健康提醒", en: "Notifications & HUD")
+        case .shortcutsAbout: return AuraL10n.t("快捷指令与关于", en: "Shortcuts & About")
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .dashboard: return "自定义展开态方舱卡片、自适应布局与临时速记"
-        case .appearance: return "刘海/胶囊形态、液态玻璃、多显示器尺寸、宠物与吊绳"
-        case .todoCalendar: return "看板视图、带数字日历热力打卡（日/周/月）与时间线"
-        case .pomodoro: return "心流专注周期、关联任务与效率复盘"
-        case .musicLyrics: return "Apple Music/Spotify/浏览器歌词同步、左下角弹幕与白噪音"
-        case .aiAssistant: return "DeepSeek/Qwen/GLM/自定义模型接入与 Option+1 悬浮胶囊"
-        case .notifications: return "喝水、久坐、入睡、充电、天气与前台应用联动通知"
-        case .shortcutsAbout: return "系统快捷指令上岛、热键管理与设计理念"
+        case .dashboard: return AuraL10n.t("自定义展开态方舱卡片、自适应布局与临时速记", en: "Customize expanded Cockpit cards, adaptive layout, and scratchpad")
+        case .appearance: return AuraL10n.t("刘海/胶囊形态、液态玻璃、多显示器尺寸、宠物与吊绳", en: "Notch/capsule shape, liquid glass materials, multi-monitor layout & language")
+        case .todoCalendar: return AuraL10n.t("看板视图、带数字日历热力打卡（日/周/月）与时间线", en: "Kanban board, numbered check-in heatmap calendar, and Dida365/TickTick sync")
+        case .pomodoro: return AuraL10n.t("心流专注周期、关联任务与效率复盘", en: "Flow focus intervals, task linkage, and session history")
+        case .musicLyrics: return AuraL10n.t("Apple Music/Spotify/浏览器歌词同步、左下角弹幕与白噪音", en: "Apple Music & Spotify synced lyrics, floating danmaku, and ambient soundscapes")
+        case .aiAssistant: return AuraL10n.t("DeepSeek/Qwen/GLM/OpenCode CLI 与 Option+1 悬浮胶囊", en: "DeepSeek/Qwen/GLM/OpenAI Vision streaming, OpenCode CLI & Option+1 capsule")
+        case .notifications: return AuraL10n.t("喝水、久坐、入睡、充电、硬件 HUD、蓝牙与剪贴板历史", en: "Wellness alerts, charging, volume/brightness HUD, Bluetooth & clipboard history")
+        case .shortcutsAbout: return AuraL10n.t("系统快捷指令上岛、版本更新检查与设计理念", en: "Quick system actions, GitHub release update checker, and design principles")
         }
     }
 
@@ -105,17 +105,17 @@ public enum NotchMorphology: String, CaseIterable, Codable, Identifiable, Sendab
 
     public var title: String {
         switch self {
-        case .classicNotch: return "标准刘海融合形态"
-        case .floatingCapsule: return "灵动悬浮胶囊形态"
-        case .minimalStrip: return "极简微光顶栏形态"
+        case .classicNotch: return AuraL10n.t("标准刘海融合形态", en: "Classic Notch")
+        case .floatingCapsule: return AuraL10n.t("灵动悬浮胶囊形态", en: "Floating Capsule")
+        case .minimalStrip: return AuraL10n.t("极简微光顶栏形态", en: "Minimal Top Strip")
         }
     }
 
     public var description: String {
         switch self {
-        case .classicNotch: return "与 MacBook 物理刘海无缝融为一体，顶部圆滑内凹过渡"
-        case .floatingCapsule: return "iPhone 风格独立悬浮灵动胶囊，适合外接显示器与无刘海机型"
-        case .minimalStrip: return "收起时仅保留纤细流光状态条，极致节省顶部菜单栏空间"
+        case .classicNotch: return AuraL10n.t("与 MacBook 物理刘海无缝融为一体，顶部圆滑内凹过渡", en: "Blends seamlessly with the physical MacBook camera notch")
+        case .floatingCapsule: return AuraL10n.t("iPhone 风格独立悬浮灵动胶囊，适合外接显示器与无刘海机型", en: "Floating Dynamic Island pill ideal for external or non-notch displays")
+        case .minimalStrip: return AuraL10n.t("收起时仅保留纤细流光状态条，极致节省顶部菜单栏空间", en: "Ultra-slim top status strip when collapsed to save menu bar space")
         }
     }
 }
@@ -131,11 +131,11 @@ public enum NotchMaterialStyle: String, CaseIterable, Codable, Identifiable, Sen
 
     public var title: String {
         switch self {
-        case .pureBlack: return "深邃曜石黑 (OLED 刘海隐身)"
-        case .liquidGlass: return "液态玻璃渐变 (Liquid Glass)"
-        case .ultraThinBlur: return "原生冰晶毛玻璃"
-        case .auroraGlow: return "流光霓虹呼吸边框"
-        case .transparentHud: return "无界全透水晶 (适配非刘海屏)"
+        case .pureBlack: return AuraL10n.t("深邃曜石黑 (OLED 刘海隐身)", en: "Pure Black (OLED Stealth)")
+        case .liquidGlass: return AuraL10n.t("液态玻璃渐变 (Liquid Glass)", en: "Liquid Glass")
+        case .ultraThinBlur: return AuraL10n.t("原生冰晶毛玻璃", en: "Ultra-Thin Frosted Blur")
+        case .auroraGlow: return AuraL10n.t("流光霓虹呼吸边框", en: "Aurora Neon Glow")
+        case .transparentHud: return AuraL10n.t("无界全透水晶 (适配非刘海屏)", en: "Transparent Crystal HUD")
         }
     }
 }
@@ -244,10 +244,10 @@ public enum CockpitWidgetKind: String, CaseIterable, Codable, Identifiable, Send
 
     public var title: String {
         switch self {
-        case .calendarCheckIn: return "数字日历与打卡"
-        case .weatherForecast: return "实时天气预报"
-        case .pomodoroPod: return "番茄专注迷你舱"
-        case .quickScratchpad: return "高亮临时速记"
+        case .calendarCheckIn: return AuraL10n.t("数字日历与打卡", en: "Check-In Calendar")
+        case .weatherForecast: return AuraL10n.t("实时天气预报", en: "Live Weather")
+        case .pomodoroPod: return AuraL10n.t("番茄专注迷你舱", en: "Pomodoro Pod")
+        case .quickScratchpad: return AuraL10n.t("高亮临时速记", en: "Quick Scratchpad")
         }
     }
 

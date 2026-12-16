@@ -4,8 +4,8 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-VERSION="${AURA_VERSION:-1.2.0}"
-BUILD_NUMBER="${AURA_BUILD_NUMBER:-5}"
+VERSION="${AURA_VERSION:-1.2.1}"
+BUILD_NUMBER="${AURA_BUILD_NUMBER:-6}"
 UNIVERSAL="${AURA_UNIVERSAL:-0}"
 
 echo "🔨 Building AuraNotch executable (v${VERSION} build ${BUILD_NUMBER})..."

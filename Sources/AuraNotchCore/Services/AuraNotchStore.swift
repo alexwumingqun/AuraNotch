@@ -159,6 +159,12 @@ public final class AuraNotchStore: ObservableObject {
     private let didaOAuthServer = DidaOAuthLoopbackServer()
     private let hardwareMonitor = HardwareHUDMonitor()
     private let meetingService = CalendarMeetingService()
+    private let updateService = UpdateCheckService()
+
+    // MARK: - Software Update State
+    @Published public var availableUpdate: AppReleaseInfo? = nil
+    @Published public var isCheckingForUpdates: Bool = false
+    @Published public var updateCheckStatusMessage: String? = nil
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var alertedMeetingIds = Set<String>()
     private var hudDismissWorkItem: DispatchWorkItem?
@@ -275,6 +281,12 @@ public final class AuraNotchStore: ObservableObject {
             if settings.enableSystemCalendarSync || !settings.wecomICSURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Task { [weak self] in
                     await self?.refreshMeetings()
+                }
+            }
+            if settings.enableAutomaticUpdateCheck {
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    await self?.checkForUpdates(manual: false)
                 }
             }
             hardwareMonitor.startBluetoothMonitoring { [weak self] event in
@@ -1897,6 +1909,64 @@ public final class AuraNotchStore: ObservableObject {
         if changed && settings.enableActiveAppLinkageNotification && settings.rightWingMode == .activeAppLinkage && !isExpanded {
             triggerSampleNotification(category: .activeApp)
         }
+    }
+
+    // MARK: - Software Update Checking
+
+    public var currentAppVersionString: String {
+        UpdateCheckService.currentAppVersion()
+    }
+
+    public func checkForUpdates(manual: Bool) async {
+        guard !isCheckingForUpdates else { return }
+        isCheckingForUpdates = true
+        if manual {
+            updateCheckStatusMessage = "正在检查 GitHub 最新版本…"
+        }
+        defer { isCheckingForUpdates = false }
+
+        let currentVersion = UpdateCheckService.currentAppVersion()
+        guard let latest = await updateService.fetchLatestRelease() else {
+            if manual {
+                updateCheckStatusMessage = "检查更新失败，请稍后重试或手动访问 GitHub Releases"
+            }
+            return
+        }
+
+        if UpdateCheckService.isNewerVersion(latest.version, than: currentVersion) {
+            availableUpdate = latest
+            updateCheckStatusMessage = "发现新版本 \(latest.tagName)（当前 v\(currentVersion)）"
+            triggerLiveNotification(
+                LiveNotificationPayload(
+                    category: .systemStatus,
+                    title: "🚀 发现新版本 AuraNotch \(latest.tagName)",
+                    subtitle: "当前 v\(currentVersion)，可在主控制台「快捷指令与关于」或菜单栏一键前往下载",
+                    sfSymbol: "arrow.down.circle.fill",
+                    accentHex: "#10B981"
+                ),
+                playSoundOverride: manual
+            )
+        } else {
+            availableUpdate = nil
+            if manual {
+                updateCheckStatusMessage = "当前已是最新版本 v\(currentVersion)"
+                triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: "✅ 已是最新版本",
+                        subtitle: "当前 AuraNotch v\(currentVersion) 已与 GitHub 最新正式版同步",
+                        sfSymbol: "checkmark.seal.fill",
+                        accentHex: "#38BDF8"
+                    ),
+                    playSoundOverride: false
+                )
+            }
+        }
+    }
+
+    public func openUpdateDownloadPage() {
+        let target = availableUpdate?.htmlURL ?? UpdateCheckService.defaultReleasesPageURL
+        NSWorkspace.shared.open(target)
     }
 
     // MARK: - Persistence

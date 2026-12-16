@@ -888,5 +888,55 @@ final class AuraNotchCoreTests: XCTestCase {
         XCTAssertEqual(events[0].meetingURL, "https://meeting.tencent.com/dm/abc123456")
         XCTAssertEqual(events[0].minutesUntilStart(from: now), 30)
     }
+
+    func testUpdateCheckServiceSemVerComparisonAndGitHubReleaseParsing() throws {
+        // 1. SemVer comparison edge cases
+        XCTAssertTrue(UpdateCheckService.isNewerVersion("v1.2.0", than: "1.1.0"))
+        XCTAssertTrue(UpdateCheckService.isNewerVersion("1.2.1", than: "1.2"))
+        XCTAssertTrue(UpdateCheckService.isNewerVersion("2.0.0", than: "1.9.9"))
+        XCTAssertTrue(UpdateCheckService.isNewerVersion("1.2.0", than: "1.2.0-beta.1"))
+        XCTAssertFalse(UpdateCheckService.isNewerVersion("v1.2.0", than: "1.2.0"))
+        XCTAssertFalse(UpdateCheckService.isNewerVersion("1.1.9", than: "1.2.0"))
+        XCTAssertFalse(UpdateCheckService.isNewerVersion("1.2.0-beta.1", than: "1.2.0"))
+        XCTAssertFalse(UpdateCheckService.isNewerVersion("not-a-version", than: "1.2.0"))
+
+        // 2. Valid GitHub Release JSON parsing with DMG asset extraction
+        let validJSON = """
+        {
+          "tag_name": "v1.3.0",
+          "name": "AuraNotch v1.3.0",
+          "draft": false,
+          "prerelease": false,
+          "html_url": "https://github.com/wushaonan/AuraNotch/releases/tag/v1.3.0",
+          "published_at": "2026-12-20T08:00:00Z",
+          "body": "Highlights: native update notifications and more.",
+          "assets": [
+            {
+              "name": "AuraNotch-v1.3.0-macOS.zip",
+              "browser_download_url": "https://github.com/wushaonan/AuraNotch/releases/download/v1.3.0/AuraNotch-v1.3.0-macOS.zip"
+            },
+            {
+              "name": "AuraNotch-v1.3.0.dmg",
+              "browser_download_url": "https://github.com/wushaonan/AuraNotch/releases/download/v1.3.0/AuraNotch-v1.3.0.dmg"
+            }
+          ]
+        }
+        """
+        let parsed = try XCTUnwrap(UpdateCheckService.parseGitHubReleaseJSON(Data(validJSON.utf8)))
+        XCTAssertEqual(parsed.tagName, "v1.3.0")
+        XCTAssertEqual(parsed.version, "1.3.0")
+        XCTAssertEqual(parsed.dmgDownloadURL?.lastPathComponent, "AuraNotch-v1.3.0.dmg")
+
+        // 3. Reject prerelease, draft, and non-GitHub URLs
+        let prereleaseJSON = """
+        {"tag_name":"v1.4.0-rc1","draft":false,"prerelease":true,"html_url":"https://github.com/wushaonan/AuraNotch/releases/tag/v1.4.0-rc1"}
+        """
+        XCTAssertNil(UpdateCheckService.parseGitHubReleaseJSON(Data(prereleaseJSON.utf8)))
+
+        let untrustedHostJSON = """
+        {"tag_name":"v9.9.9","draft":false,"prerelease":false,"html_url":"https://evil.example.com/releases/v9.9.9"}
+        """
+        XCTAssertNil(UpdateCheckService.parseGitHubReleaseJSON(Data(untrustedHostJSON.utf8)))
+    }
 }
 

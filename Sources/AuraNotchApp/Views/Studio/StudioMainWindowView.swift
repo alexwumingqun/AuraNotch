@@ -1129,6 +1129,75 @@ public struct StudioMainWindowView: View {
             .padding(16)
             .background(studioCardSurface)
 
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("软件版本与自动更新", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Color(hex: "#10B981"))
+                    Spacer()
+                    Text("当前版本 v\(store.currentAppVersionString)")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+
+                Toggle("启动时自动检查 GitHub Releases 新版本并在刘海提醒", isOn: $store.settings.enableAutomaticUpdateCheck)
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await store.checkForUpdates(manual: true) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if store.isCheckingForUpdates {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            Text(store.isCheckingForUpdates ? "正在检查…" : "立即检查更新")
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: "#38BDF8").opacity(0.22)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isCheckingForUpdates)
+
+                    if let update = store.availableUpdate {
+                        Button {
+                            store.openUpdateDownloadPage()
+                        } label: {
+                            Label("发现新版本 \(update.tagName) · 前往下载", systemImage: "arrow.down.circle.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: "#10B981").opacity(0.35)))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button("查看 GitHub Releases") {
+                            store.openUpdateDownloadPage()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                    }
+
+                    Spacer()
+                }
+
+                if let status = store.updateCheckStatusMessage {
+                    Text(status)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(store.availableUpdate != nil ? Color(hex: "#10B981") : .white.opacity(0.65))
+                }
+            }
+            .padding(16)
+            .background(studioCardSurface)
+
             VStack(alignment: .leading, spacing: 10) {
                 Label("AuraNotch 核心设计理念与体验重构亮点", systemImage: "sparkles")
                     .font(.system(size: 14, weight: .bold))

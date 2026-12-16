@@ -318,6 +318,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
     public var enableBluetoothPopup: Bool
     public var enableSystemCalendarSync: Bool
     public var wecomICSURL: String
+    public var enableAutomaticUpdateCheck: Bool
 
     public init(
         morphology: NotchMorphology = .classicNotch,
@@ -367,7 +368,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         enableHardwareHUD: Bool = true,
         enableBluetoothPopup: Bool = true,
         enableSystemCalendarSync: Bool = false,
-        wecomICSURL: String = ""
+        wecomICSURL: String = "",
+        enableAutomaticUpdateCheck: Bool = true
     ) {
         self.morphology = morphology
         self.materialStyle = materialStyle
@@ -417,6 +419,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.enableBluetoothPopup = enableBluetoothPopup
         self.enableSystemCalendarSync = enableSystemCalendarSync
         self.wecomICSURL = wecomICSURL
+        self.enableAutomaticUpdateCheck = enableAutomaticUpdateCheck
     }
 
     enum CodingKeys: String, CodingKey {
@@ -430,7 +433,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         case enableHydrationReminder, hydrationIntervalMinutes, enableSedentaryReminder, sedentaryIntervalMinutes
         case enableBedtimeReminder, bedtimeHour, enableChargingAnimation, enableActiveAppLinkageNotification, notificationSoundEnabled
         case weatherCity, didaSync, openCode
-        case enableClipboardHistory, enableHardwareHUD, enableBluetoothPopup, enableSystemCalendarSync, wecomICSURL
+        case enableClipboardHistory, enableHardwareHUD, enableBluetoothPopup, enableSystemCalendarSync, wecomICSURL, enableAutomaticUpdateCheck
     }
 
     public init(from decoder: Decoder) throws {
@@ -489,6 +492,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.enableBluetoothPopup = (try? c.decodeIfPresent(Bool.self, forKey: .enableBluetoothPopup)) ?? d.enableBluetoothPopup
         self.enableSystemCalendarSync = (try? c.decodeIfPresent(Bool.self, forKey: .enableSystemCalendarSync)) ?? d.enableSystemCalendarSync
         self.wecomICSURL = (try? c.decodeIfPresent(String.self, forKey: .wecomICSURL)) ?? d.wecomICSURL
+        self.enableAutomaticUpdateCheck = (try? c.decodeIfPresent(Bool.self, forKey: .enableAutomaticUpdateCheck)) ?? d.enableAutomaticUpdateCheck
     }
 
     /// Encodes all user preferences while intentionally excluding `aiAPIKey`,
@@ -543,6 +547,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         try c.encode(enableBluetoothPopup, forKey: .enableBluetoothPopup)
         try c.encode(enableSystemCalendarSync, forKey: .enableSystemCalendarSync)
         try c.encode(wecomICSURL, forKey: .wecomICSURL)
+        try c.encode(enableAutomaticUpdateCheck, forKey: .enableAutomaticUpdateCheck)
     }
 }
 

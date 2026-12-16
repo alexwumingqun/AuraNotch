@@ -51,6 +51,18 @@
 
 ## 📥 下载安装
 
+### 方式一：Homebrew 一行安装（开发者推荐）
+
+```bash
+brew install --cask wushaonan/tap/auranotch
+# 如需跳过首次未公证提示：
+brew install --cask --no-quarantine wushaonan/tap/auranotch
+```
+
+后续升级只需 `brew upgrade --cask auranotch`。
+
+### 方式二：GitHub Releases 直接下载
+
 可以直接从 [GitHub Releases](https://github.com/wushaonan/AuraNotch/releases/latest) 下载最新版本：
 
 - 💿 **DMG 镜像（推荐）**：下载 `AuraNotch-v*.dmg`，双击后将 **AuraNotch** 拖入 **Applications** 即可使用

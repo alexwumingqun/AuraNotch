@@ -62,10 +62,10 @@ public struct StudioMainWindowView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("AuraNotch · 流光岛")
+                    Text(AuraL10n.t("AuraNotch · 流光岛", en: "AuraNotch"))
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
-                    Text("macOS 灵动刘海生产力中心")
+                    Text(AuraL10n.t("macOS 灵动刘海生产力中心", en: "macOS Notch Productivity Studio"))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.55))
                 }
@@ -78,7 +78,12 @@ public struct StudioMainWindowView: View {
                 Button {
                     store.expandIsland()
                 } label: {
-                    Label(store.isExpanded ? "刘海岛已展开" : "展开顶部刘海岛", systemImage: "menubar.dock.rectangle.badge.record")
+                    Label(
+                        store.isExpanded
+                            ? AuraL10n.t("刘海岛已展开", en: "Notch Expanded")
+                            : AuraL10n.t("展开顶部刘海岛", en: "Expand Notch"),
+                        systemImage: "menubar.dock.rectangle.badge.record"
+                    )
                         .font(.system(size: 11.5, weight: .bold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
@@ -1131,11 +1136,14 @@ public struct StudioMainWindowView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("软件版本与自动更新", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                    Label(
+                        AuraL10n.t("软件版本、语言与自动更新", en: "Version, Language & Updates"),
+                        systemImage: "arrow.triangle.2.circlepath.circle.fill"
+                    )
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(Color(hex: "#10B981"))
                     Spacer()
-                    Text("当前版本 v\(store.currentAppVersionString)")
+                    Text("v\(store.currentAppVersionString)")
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.75))
                         .padding(.horizontal, 8)
@@ -1143,7 +1151,20 @@ public struct StudioMainWindowView: View {
                         .background(Capsule().fill(Color.white.opacity(0.08)))
                 }
 
-                Toggle("启动时自动检查 GitHub Releases 新版本并在刘海提醒", isOn: $store.settings.enableAutomaticUpdateCheck)
+                Picker(AuraL10n.t("界面语言 / Interface Language", en: "Interface Language / 界面语言"), selection: $store.settings.appLanguage) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.title).tag(lang)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Toggle(
+                    AuraL10n.t(
+                        "启动时自动检查 GitHub Releases 新版本并在刘海提醒",
+                        en: "Automatically check GitHub Releases for updates on launch"
+                    ),
+                    isOn: $store.settings.enableAutomaticUpdateCheck
+                )
 
                 HStack(spacing: 10) {
                     Button {
@@ -1155,7 +1176,11 @@ public struct StudioMainWindowView: View {
                             } else {
                                 Image(systemName: "arrow.clockwise")
                             }
-                            Text(store.isCheckingForUpdates ? "正在检查…" : "立即检查更新")
+                            Text(
+                                store.isCheckingForUpdates
+                                    ? AuraL10n.t("正在检查…", en: "Checking…")
+                                    : AuraL10n.t("立即检查更新", en: "Check for Updates")
+                            )
                         }
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 12)
@@ -1169,7 +1194,10 @@ public struct StudioMainWindowView: View {
                         Button {
                             store.openUpdateDownloadPage()
                         } label: {
-                            Label("发现新版本 \(update.tagName) · 前往下载", systemImage: "arrow.down.circle.fill")
+                            Label(
+                                AuraL10n.t("发现新版本 \(update.tagName) · 前往下载", en: "Download \(update.tagName)"),
+                                systemImage: "arrow.down.circle.fill"
+                            )
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 12)
@@ -1178,7 +1206,7 @@ public struct StudioMainWindowView: View {
                         }
                         .buttonStyle(.plain)
                     } else {
-                        Button("查看 GitHub Releases") {
+                        Button(AuraL10n.t("查看 GitHub Releases", en: "View GitHub Releases")) {
                             store.openUpdateDownloadPage()
                         }
                         .buttonStyle(.plain)

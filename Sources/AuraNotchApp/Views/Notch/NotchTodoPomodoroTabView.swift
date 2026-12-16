@@ -111,7 +111,11 @@ public struct NotchTodoPomodoroTabView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: store.isPomodoroRunning ? "pause.fill" : "play.fill")
-                        Text(store.isPomodoroRunning ? "暂停专注" : "开始专注")
+                        Text(
+                        store.isPomodoroRunning
+                            ? AuraL10n.t("暂停专注", en: "Pause")
+                            : AuraL10n.t("开始专注", en: "Start Focus")
+                    )
                     }
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)

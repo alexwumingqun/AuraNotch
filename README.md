@@ -111,6 +111,18 @@ English | [简体中文](README_CN.md)
 
 ## Download & Install
 
+### Option 1: Homebrew Cask (Recommended for Developers)
+
+```bash
+brew install --cask wushaonan/tap/auranotch
+# Or skip Gatekeeper quarantine prompt directly:
+brew install --cask --no-quarantine wushaonan/tap/auranotch
+```
+
+Upgrade anytime with `brew upgrade --cask auranotch`.
+
+### Option 2: Direct Download from GitHub Releases
+
 Download the latest release from [GitHub Releases](https://github.com/wushaonan/AuraNotch/releases/latest):
 
 - **DMG Installer (Recommended)**: Open `AuraNotch-v*.dmg` and drag **AuraNotch** into **Applications**.
@@ -163,8 +175,7 @@ AuraNotch separates pure domain logic from macOS UI so core behaviors are fast, 
 - [x] macOS Keychain API key storage, real Vision base64 + SSE streaming AI & Direct/AppStore entitlements split (#3)
 - [x] Scriptable Developer & AI Agent Live Activity Bridge (`auranotch://` + `auranotch-cli`), isolated `NotchMotionState`, real RMS audio metering & off-main-thread AppleScript (#4)
 - [x] Swift 6 Strict Concurrency, Carbon global hotkeys, Dida365/TickTick sync, OpenCode CLI, AirDrop, Clipboard History, Hardware HUD, WeCom/Calendar meetings & built-in GitHub Releases update checker (#5, #6)
-- [ ] Homebrew Cask distribution (`brew install --cask auranotch`)
-- [ ] Full English & Simplified Chinese in-app localization (`Localizable.xcstrings`)
+- [x] Homebrew Cask distribution (`brew install --cask wushaonan/tap/auranotch`) & bilingual English / Simplified Chinese in-app localization (#7)
 - [ ] Expanded media player integrations & plugin-friendly Cockpit widget API
 
 ---

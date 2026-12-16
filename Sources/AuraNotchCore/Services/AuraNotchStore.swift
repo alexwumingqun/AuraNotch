@@ -15,6 +15,9 @@ public final class AuraNotchStore: ObservableObject {
     // MARK: - Settings
     @Published public var settings: AuraNotchSettings {
         didSet {
+            if settings.appLanguage != oldValue.appLanguage {
+                AuraL10n.setLanguage(settings.appLanguage)
+            }
             if !isSavingSuppressed && settings.aiAPIKey != oldValue.aiAPIKey {
                 secretStore.writeSecret(settings.aiAPIKey, account: AuraNotchSecretAccount.aiAPIKey)
             }
@@ -258,6 +261,7 @@ public final class AuraNotchStore: ObservableObject {
         self.aiMessages = defaultAIMessages
 
         loadStateFromDisk()
+        AuraL10n.setLanguage(settings.appLanguage)
         hydrateAndMigrateAPIKey()
         refreshLaunchpadCatalog()
         self.systemStatus = systemMonitor.sampleCurrentStatus()
@@ -1928,19 +1932,28 @@ public final class AuraNotchStore: ObservableObject {
         let currentVersion = UpdateCheckService.currentAppVersion()
         guard let latest = await updateService.fetchLatestRelease() else {
             if manual {
-                updateCheckStatusMessage = "检查更新失败，请稍后重试或手动访问 GitHub Releases"
+                updateCheckStatusMessage = AuraL10n.t(
+                    "检查更新失败，请稍后重试或手动访问 GitHub Releases",
+                    en: "Update check failed. Please retry or open GitHub Releases."
+                )
             }
             return
         }
 
         if UpdateCheckService.isNewerVersion(latest.version, than: currentVersion) {
             availableUpdate = latest
-            updateCheckStatusMessage = "发现新版本 \(latest.tagName)（当前 v\(currentVersion)）"
+            updateCheckStatusMessage = AuraL10n.t(
+                "发现新版本 \(latest.tagName)（当前 v\(currentVersion)）",
+                en: "Update available: \(latest.tagName) (current v\(currentVersion))"
+            )
             triggerLiveNotification(
                 LiveNotificationPayload(
                     category: .systemStatus,
-                    title: "🚀 发现新版本 AuraNotch \(latest.tagName)",
-                    subtitle: "当前 v\(currentVersion)，可在主控制台「快捷指令与关于」或菜单栏一键前往下载",
+                    title: AuraL10n.t("🚀 发现新版本 AuraNotch \(latest.tagName)", en: "🚀 AuraNotch \(latest.tagName) Available"),
+                    subtitle: AuraL10n.t(
+                        "当前 v\(currentVersion)，可在主控制台「快捷指令与关于」或菜单栏一键前往下载",
+                        en: "Running v\(currentVersion). Open Studio → Shortcuts & About or Menu Bar to download."
+                    ),
                     sfSymbol: "arrow.down.circle.fill",
                     accentHex: "#10B981"
                 ),
@@ -1949,12 +1962,18 @@ public final class AuraNotchStore: ObservableObject {
         } else {
             availableUpdate = nil
             if manual {
-                updateCheckStatusMessage = "当前已是最新版本 v\(currentVersion)"
+                updateCheckStatusMessage = AuraL10n.t(
+                    "当前已是最新版本 v\(currentVersion)",
+                    en: "You're up to date (v\(currentVersion))"
+                )
                 triggerLiveNotification(
                     LiveNotificationPayload(
                         category: .systemStatus,
-                        title: "✅ 已是最新版本",
-                        subtitle: "当前 AuraNotch v\(currentVersion) 已与 GitHub 最新正式版同步",
+                        title: AuraL10n.t("✅ 已是最新版本", en: "✅ Up to Date"),
+                        subtitle: AuraL10n.t(
+                            "当前 AuraNotch v\(currentVersion) 已与 GitHub 最新正式版同步",
+                            en: "AuraNotch v\(currentVersion) is the latest stable release."
+                        ),
                         sfSymbol: "checkmark.seal.fill",
                         accentHex: "#38BDF8"
                     ),

@@ -33,8 +33,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             self?.store.triggerLiveNotification(
                 LiveNotificationPayload(
                     category: .systemStatus,
-                    title: "✨ AuraNotch 流光效率岛已就绪",
-                    subtitle: "将鼠标移至屏幕顶部刘海区域即可丝滑展开 6 大生产力场景",
+                    title: AuraL10n.t("✨ AuraNotch 流光效率岛已就绪", en: "✨ AuraNotch Ready"),
+                    subtitle: AuraL10n.t(
+                        "将鼠标移至屏幕顶部刘海区域即可丝滑展开 6 大生产力场景",
+                        en: "Hover over the top notch or press Option + ~ to expand your workspace"
+                    ),
                     sfSymbol: "sparkles",
                     accentHex: "#38BDF8"
                 )
@@ -71,7 +74,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             backing: .buffered,
             defer: false
         )
-        window.title = "AuraNotch - 灵动效率岛控制台"
+        window.title = AuraL10n.t("AuraNotch - 灵动效率岛控制台", en: "AuraNotch Studio")
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -97,41 +100,41 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         let menu = NSMenu()
 
-        let expandItem = NSMenuItem(title: "展开 / 收起顶部灵动岛", action: #selector(toggleIslandMenuAction), keyEquivalent: "e")
+        let expandItem = NSMenuItem(title: AuraL10n.t("展开 / 收起顶部灵动岛", en: "Toggle Notch Island"), action: #selector(toggleIslandMenuAction), keyEquivalent: "e")
         expandItem.target = self
         menu.addItem(expandItem)
 
-        let pinItem = NSMenuItem(title: "锁定 / 解锁灵动岛展开状态", action: #selector(togglePinMenuAction), keyEquivalent: "p")
+        let pinItem = NSMenuItem(title: AuraL10n.t("锁定 / 解锁灵动岛展开状态", en: "Pin / Unpin Expanded Notch"), action: #selector(togglePinMenuAction), keyEquivalent: "p")
         pinItem.target = self
         menu.addItem(pinItem)
 
         menu.addItem(.separator())
 
-        let pomodoroItem = NSMenuItem(title: "开始 / 暂停 番茄钟专注", action: #selector(togglePomodoroMenuAction), keyEquivalent: "t")
+        let pomodoroItem = NSMenuItem(title: AuraL10n.t("开始 / 暂停 番茄钟专注", en: "Start / Pause Pomodoro"), action: #selector(togglePomodoroMenuAction), keyEquivalent: "t")
         pomodoroItem.target = self
         menu.addItem(pomodoroItem)
 
-        let musicItem = NSMenuItem(title: "播放 / 暂停 流光声域音景", action: #selector(toggleMusicMenuAction), keyEquivalent: "m")
+        let musicItem = NSMenuItem(title: AuraL10n.t("播放 / 暂停 流光声域音景", en: "Play / Pause Music & Soundscape"), action: #selector(toggleMusicMenuAction), keyEquivalent: "m")
         musicItem.target = self
         menu.addItem(musicItem)
 
-        let aiItem = NSMenuItem(title: "唤起桌面 AI 悬浮胶囊 (⌥+1)", action: #selector(toggleAICapsuleMenuAction), keyEquivalent: "")
+        let aiItem = NSMenuItem(title: AuraL10n.t("唤起桌面 AI 悬浮胶囊 (⌥+1)", en: "Toggle AI Floating Capsule (⌥+1)"), action: #selector(toggleAICapsuleMenuAction), keyEquivalent: "")
         aiItem.target = self
         menu.addItem(aiItem)
 
         menu.addItem(.separator())
 
-        let studioItem = NSMenuItem(title: "打开 AuraNotch · 流光岛主控制台…", action: #selector(openStudioMenuAction), keyEquivalent: ",")
+        let studioItem = NSMenuItem(title: AuraL10n.t("打开 AuraNotch · 流光岛主控制台…", en: "Open AuraNotch Studio…"), action: #selector(openStudioMenuAction), keyEquivalent: ",")
         studioItem.target = self
         menu.addItem(studioItem)
 
-        let updateItem = NSMenuItem(title: "检查新版本更新…", action: #selector(checkForUpdatesMenuAction), keyEquivalent: "")
+        let updateItem = NSMenuItem(title: AuraL10n.t("检查新版本更新…", en: "Check for Updates…"), action: #selector(checkForUpdatesMenuAction), keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 AuraNotch", action: #selector(quitMenuAction), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: AuraL10n.t("退出 AuraNotch", en: "Quit AuraNotch"), action: #selector(quitMenuAction), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 

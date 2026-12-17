@@ -12,13 +12,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var statusItem: NSStatusItem?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        // Single-instance guard: activate existing AuraNotch and quit duplicate launches
+        if let bundleId = Bundle.main.bundleIdentifier {
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+                .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+            if let existing = others.first {
+                existing.activate(options: [.activateAllWindows])
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
         NSApp.setActivationPolicy(.regular)
+        setupApplicationMainMenu()
 
         if let iconPath = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
            let iconImg = NSImage(contentsOfFile: iconPath) {
             NSApp.applicationIconImage = iconImg
         }
 
+        store.onTrimUIImageCaches = {
+            WorkspaceIconCache.shared.clear()
+        }
         notchController = NotchWindowController(store: store) { [weak self] in
             self?.openStudioWindow()
         }
@@ -53,6 +68,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             NSApp.activate(ignoringOtherApps: true)
         }
         return true
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        store.flushStateToDisk()
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
@@ -90,6 +109,48 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             closing.contentView = nil
             studioWindow = nil
         }
+    }
+
+    private func setupApplicationMainMenu() {
+        let mainMenu = NSMenu()
+
+        // App menu (⌘Q, ⌘,)
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "AuraNotch")
+        let prefsItem = NSMenuItem(title: "主控制台与设置…", action: #selector(openStudioMenuAction), keyEquivalent: ",")
+        prefsItem.target = self
+        appMenu.addItem(prefsItem)
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "隐藏 AuraNotch", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "退出 AuraNotch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // Edit menu (enables ⌘Z / ⌘X / ⌘C / ⌘V / ⌘A in all SwiftUI TextFields & SecureFields)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(NSMenuItem(title: "撤销", action: Selector(("undo:")), keyEquivalent: "z"))
+        let redoItem = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // Window menu (⌘W / ⌘M)
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        windowMenu.addItem(NSMenuItem(title: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupMenuBarStatusItem() {

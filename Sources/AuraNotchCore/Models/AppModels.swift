@@ -323,17 +323,17 @@ public struct ScreenNotchGeometry: Equatable, Sendable {
         systemStatusBarThickness: Double,
         userWidthOffset: Double = 0,
         userHeightOffset: Double = 0,
-        hideSongTextInCompact: Bool = false
+        hideSongTextInCompact: Bool = false,
+        showCenteredLyricsStrip: Bool = false
     ) {
         self.screenWidth = screenWidth
         self.screenHeight = screenHeight
         self.hasPhysicalNotch = safeAreaTop > 0
 
         if safeAreaTop > 0 {
-            // Built-in MacBook screen with physical camera housing notch
-            // On MacBook Pro 14"/16", safeAreaTop is 32pt while physical menu bar / notch depth is ~38pt.
-            // Using max(safeAreaTop + 4, 36) perfectly covers the bottom white border of the menu bar.
-            let notchBarHeight = max(safeAreaTop + 4.0, 36.0)
+            // Built-in MacBook screen with physical camera housing notch:
+            // align top row flush with safeAreaTop, plus optional 20pt centered lyrics row directly underneath.
+            let notchBarHeight = max(safeAreaTop, 32.0)
             self.menuBarHeight = notchBarHeight
             if let leftW = leftAuxiliaryWidth, let rightW = rightAuxiliaryWidth, leftW > 0, rightW > 0 {
                 let rawNotch = screenWidth - leftW - rightW
@@ -341,25 +341,38 @@ public struct ScreenNotchGeometry: Equatable, Sendable {
             } else {
                 self.hardwareNotchWidth = 188
             }
-            // Compact height matches physical notch height so it blends seamlessly
-            self.compactHeight = max(32, notchBarHeight + userHeightOffset)
+            // Keep compact bar height tightly bound to the physical notch even when userHeightOffset resizes the expanded panel
+            let compactHeightDelta = min(max(userHeightOffset, -6), 12)
+            let lyricsStripExtra: Double = showCenteredLyricsStrip ? 20.0 : 0.0
+            self.compactHeight = max(28, notchBarHeight + compactHeightDelta) + lyricsStripExtra
         } else {
             // External monitor or non-notch Mac: match systemStatusBarThickness so it never pierces below the menu bar
+            // (centered lyrics fit directly in the middle of the top bar with zero extra height)
             let cleanBar = max(24, min(32, systemStatusBarThickness))
             self.menuBarHeight = cleanBar
             self.hardwareNotchWidth = 140
-            self.compactHeight = max(22, cleanBar + userHeightOffset)
+            let compactHeightDelta = min(max(userHeightOffset, -4), 8)
+            self.compactHeight = max(22, cleanBar + compactHeightDelta)
         }
 
-        let wingWidth: Double = hideSongTextInCompact ? 76 : 128
+        let wingWidth: Double
+        if hideSongTextInCompact {
+            wingWidth = 56
+        } else if self.hasPhysicalNotch && showCenteredLyricsStrip {
+            // Lyrics render centered under the notch, so side wings stay slim and avoid crowding menu bar icons
+            wingWidth = 64
+        } else {
+            wingWidth = 86
+        }
+        let minCompactW = max(200.0, self.hardwareNotchWidth + 44.0)
         let rawCompactW = self.hardwareNotchWidth + (wingWidth * 2) + userWidthOffset
-        self.compactWidth = min(max(rawCompactW, 240), screenWidth - 80)
+        self.compactWidth = min(max(rawCompactW, minCompactW), screenWidth - 80)
 
-        let rawExpandedW = 736.0 + userWidthOffset
-        self.expandedWidth = min(max(rawExpandedW, 560), screenWidth - 40)
+        let rawExpandedW = 640.0 + userWidthOffset
+        self.expandedWidth = min(max(rawExpandedW, 540), screenWidth - 40)
 
-        let rawExpandedH = 366.0 + userHeightOffset
-        self.expandedHeight = min(max(rawExpandedH, 260), screenHeight * 0.65)
+        let rawExpandedH = 316.0 + userHeightOffset
+        self.expandedHeight = min(max(rawExpandedH, 230), screenHeight * 0.65)
     }
 }
 

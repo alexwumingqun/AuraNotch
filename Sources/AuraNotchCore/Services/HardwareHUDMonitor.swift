@@ -48,6 +48,7 @@ public final class HardwareHUDMonitor: NSObject {
     private var lastMuted: Bool?
     private var lastBrightness: Float?
     nonisolated(unsafe) private var btConnectNotification: IOBluetoothUserNotification?
+    nonisolated(unsafe) private var btDisconnectNotifications: [String: IOBluetoothUserNotification] = [:]
     private var onBluetoothEvent: ((BluetoothDeviceEvent) -> Void)?
 
     public override init() {
@@ -60,6 +61,10 @@ public final class HardwareHUDMonitor: NSObject {
 
     deinit {
         btConnectNotification?.unregister()
+        for (_, note) in btDisconnectNotifications {
+            note.unregister()
+        }
+        btDisconnectNotifications.removeAll()
     }
 
     public func startBluetoothMonitoring(onEvent: @escaping (BluetoothDeviceEvent) -> Void) {
@@ -73,13 +78,20 @@ public final class HardwareHUDMonitor: NSObject {
 
     @objc private func handleBluetoothConnected(_ notification: IOBluetoothUserNotification?, device: IOBluetoothDevice?) {
         guard let device else { return }
+        let key = device.addressString ?? device.name ?? UUID().uuidString
         let name = device.name ?? device.addressString ?? "蓝牙设备"
-        device.register(forDisconnectNotification: self, selector: #selector(handleBluetoothDisconnected(_:device:)))
+        btDisconnectNotifications[key]?.unregister()
+        if let disconnectNote = device.register(forDisconnectNotification: self, selector: #selector(handleBluetoothDisconnected(_:device:))) {
+            btDisconnectNotifications[key] = disconnectNote
+        }
         onBluetoothEvent?(BluetoothDeviceEvent(name: name, connected: true))
     }
 
     @objc private func handleBluetoothDisconnected(_ notification: IOBluetoothUserNotification?, device: IOBluetoothDevice?) {
+        notification?.unregister()
         guard let device else { return }
+        let key = device.addressString ?? device.name ?? ""
+        btDisconnectNotifications.removeValue(forKey: key)?.unregister()
         let name = device.name ?? device.addressString ?? "蓝牙设备"
         onBluetoothEvent?(BluetoothDeviceEvent(name: name, connected: false))
     }

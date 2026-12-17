@@ -436,7 +436,7 @@ public struct CalendarGridGenerator: Sendable {
             dayNumber: dayNum,
             weekdayShortName: weekdayLabels[weekdayIdx],
             isCurrentMonth: isCurrentMonth,
-            isToday: calendar.isDate(date, inSameDayAs: referenceDate),
+            isToday: calendar.isDateInToday(date),
             completedTasksCount: completedCount,
             totalTasksCount: matchingTodos.count,
             focusMinutes: focusMins

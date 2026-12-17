@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import Compression
 @testable import AuraNotchCore
 
 @MainActor
@@ -20,8 +21,57 @@ final class AuraNotchCoreTests: XCTestCase {
         )
         XCTAssertTrue(builtIn.hasPhysicalNotch)
         XCTAssertEqual(builtIn.hardwareNotchWidth, 192, accuracy: 0.1)
-        XCTAssertEqual(builtIn.compactHeight, 37 + 4, accuracy: 0.1)
-        XCTAssertEqual(builtIn.compactWidth, 192 + (128 * 2), accuracy: 0.1)
+        XCTAssertEqual(builtIn.compactHeight, 37, accuracy: 0.1)
+        XCTAssertEqual(builtIn.compactWidth, 192 + (86 * 2), accuracy: 0.1)
+        XCTAssertEqual(builtIn.expandedWidth, 640, accuracy: 0.1)
+        XCTAssertEqual(builtIn.expandedHeight, 316, accuracy: 0.1)
+
+        // Built-in with song text hidden and large height offset: compactHeight stays bounded to menu bar
+        let compactNarrow = ScreenNotchGeometry(
+            screenWidth: 1512,
+            screenHeight: 982,
+            safeAreaTop: 32,
+            leftAuxiliaryWidth: 663,
+            rightAuxiliaryWidth: 664,
+            systemStatusBarThickness: 22,
+            userWidthOffset: 0,
+            userHeightOffset: 100,
+            hideSongTextInCompact: true
+        )
+        XCTAssertEqual(compactNarrow.compactWidth, 185 + (56 * 2), accuracy: 0.1)
+        XCTAssertEqual(compactNarrow.compactHeight, 44, accuracy: 0.1)
+        XCTAssertEqual(compactNarrow.expandedHeight, 416, accuracy: 0.1)
+
+        // Built-in with centered lyrics strip: adds 20pt under camera notch while keeping slim 64pt wings
+        let builtInLyricsStrip = ScreenNotchGeometry(
+            screenWidth: 1512,
+            screenHeight: 982,
+            safeAreaTop: 32,
+            leftAuxiliaryWidth: 663,
+            rightAuxiliaryWidth: 664,
+            systemStatusBarThickness: 22,
+            userWidthOffset: 0,
+            userHeightOffset: 0,
+            hideSongTextInCompact: false,
+            showCenteredLyricsStrip: true
+        )
+        XCTAssertEqual(builtInLyricsStrip.compactHeight, 32 + 20, accuracy: 0.1)
+        XCTAssertEqual(builtInLyricsStrip.compactWidth, 185 + (64 * 2), accuracy: 0.1)
+
+        // External non-notch monitor with centered lyrics: zero extra height (lyrics sit in center of top bar)
+        let externalLyrics = ScreenNotchGeometry(
+            screenWidth: 1920,
+            screenHeight: 1080,
+            safeAreaTop: 0,
+            leftAuxiliaryWidth: nil,
+            rightAuxiliaryWidth: nil,
+            systemStatusBarThickness: 24,
+            userWidthOffset: 0,
+            userHeightOffset: 0,
+            hideSongTextInCompact: false,
+            showCenteredLyricsStrip: true
+        )
+        XCTAssertEqual(externalLyrics.compactHeight, 24, accuracy: 0.1)
 
         // 2. External monitor without physical notch (safeAreaTop = 0, statusBar = 24)
         let external = ScreenNotchGeometry(
@@ -204,10 +254,10 @@ final class AuraNotchCoreTests: XCTestCase {
             userHeightOffset: -999,
             hideSongTextInCompact: true
         )
-        XCTAssertGreaterThanOrEqual(clampedGeometry.compactWidth, 240)
+        XCTAssertGreaterThanOrEqual(clampedGeometry.compactWidth, 200)
         XCTAssertGreaterThanOrEqual(clampedGeometry.compactHeight, 22)
-        XCTAssertGreaterThanOrEqual(clampedGeometry.expandedWidth, 560)
-        XCTAssertGreaterThanOrEqual(clampedGeometry.expandedHeight, 200)
+        XCTAssertGreaterThanOrEqual(clampedGeometry.expandedWidth, 540)
+        XCTAssertGreaterThanOrEqual(clampedGeometry.expandedHeight, 230)
 
         // 2. Empty, metadata-only, and untimed fallback LRC input
         XCTAssertTrue(LRCParser.parse("   \n  ").isEmpty)
@@ -483,7 +533,7 @@ final class AuraNotchCoreTests: XCTestCase {
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_url_test_\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
-        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false, urlBridgeToken: "test-secret")
         XCTAssertTrue(store.handleURLCommand(progressURL))
         XCTAssertEqual(store.activeLiveTask?.id, "codex")
         XCTAssertEqual(store.activeLiveTask?.progress ?? -1, 0.65, accuracy: 0.001)
@@ -493,8 +543,13 @@ final class AuraNotchCoreTests: XCTestCase {
         XCTAssertTrue(store.handleURLCommand(clearURL))
         XCTAssertNil(store.activeLiveTask)
 
-        // Start pomodoro with custom duration & task via URL
-        let pomoURL = try XCTUnwrap(URL(string: "auranotch://pomodoro?action=start&minutes=30&task=Review%20PR%204"))
+        // Unauthenticated pomodoro URL must be rejected when urlBridgeToken is set
+        let unauthPomoURL = try XCTUnwrap(URL(string: "auranotch://pomodoro?action=start&minutes=30&task=Review%20PR%204"))
+        XCTAssertFalse(store.handleURLCommand(unauthPomoURL))
+        XCTAssertFalse(store.isPomodoroRunning)
+
+        // Authenticated pomodoro URL with valid token succeeds
+        let pomoURL = try XCTUnwrap(URL(string: "auranotch://pomodoro?action=start&minutes=30&task=Review%20PR%204&token=test-secret"))
         XCTAssertTrue(store.handleURLCommand(pomoURL))
         XCTAssertTrue(store.isPomodoroRunning)
         XCTAssertEqual(store.pomodoroConfig.focusMinutes, 30)
@@ -855,6 +910,15 @@ final class AuraNotchCoreTests: XCTestCase {
         XCTAssertEqual(store.clipboardHistory.count, 1)
         XCTAssertEqual(store.clipboardHistory.first?.id, pinnedId)
 
+        // Sensitive credentials must never be recorded, and long text must be capped
+        store.recordClipboardText("AccessKey ID: LTAI0000111122223333\nAccessKey Secret: fakeSecretExample12345")
+        store.recordClipboardText("oc_sk_exampletoken_1234567890abcdef")
+        store.recordClipboardText("Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9")
+        XCTAssertEqual(store.clipboardHistory.count, 1)
+        store.recordClipboardText(String(repeating: "x", count: 3000))
+        XCTAssertEqual(store.clipboardHistory.count, 2)
+        XCTAssertEqual(store.clipboardHistory.last?.text.count, AuraNotchStore.maxClipboardEntryLength)
+
         // 2. Bluetooth device symbol inference
         XCTAssertEqual(BluetoothDeviceEvent.inferSymbol(for: "AirPods Pro 2"), "airpodspro")
         XCTAssertEqual(BluetoothDeviceEvent.inferSymbol(for: "Magic Keyboard"), "keyboard")
@@ -963,6 +1027,243 @@ final class AuraNotchCoreTests: XCTestCase {
 
         let reloaded = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
         XCTAssertEqual(reloaded.settings.appLanguage, .english)
+    }
+
+    func testSodaMusicKRCLyricsQueueCacheAndEntriesExtraction() throws {
+        // 1. KRC millisecond karaoke lines must parse cleanly into synced LyricLine items
+        let krc = """
+        [38896,4287]<0,164,0>漫<164,163,0>长<600,164,0>旅<764,163,0>途
+        [43456,4599]<0,164,0>破<164,163,0>碎<300,164,0>的<500,163,0>梦
+        """
+        let parsed = LRCParser.parse(krc)
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertEqual(parsed[0].timeSeconds, 38.896, accuracy: 0.001)
+        XCTAssertEqual(parsed[0].text, "漫长旅途")
+        XCTAssertEqual(parsed[1].timeSeconds, 43.456, accuracy: 0.001)
+        XCTAssertEqual(parsed[1].text, "破碎的梦")
+
+        // 2. Prefixed gzip QueueCache payload extraction
+        let queueJSON = """
+        {"u_1:feed":{"savedAt":1797419088609,"lastPlayedKey":"track-7614687285402372148","playables":[{"key":"track-7614687285402372148","track":{"id":"7614687285402372148","name":"旧梦沉夜","duration":135040,"artists":[{"name":"听风听雨听己"}],"album":{"name":"旧梦沉夜"},"colors":{"playing_wave_color":{"rgb":"b17a4e"}}}}]}}
+        """
+        let srcBytes = Array(queueJSON.utf8)
+        var deflateBuf = [UInt8](repeating: 0, count: srcBytes.count + 256)
+        let encodedCount = srcBytes.withUnsafeBufferPointer { s in
+            deflateBuf.withUnsafeMutableBufferPointer { d in
+                compression_encode_buffer(d.baseAddress!, d.count, s.baseAddress!, s.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        XCTAssertGreaterThan(encodedCount, 0)
+        var wrapped = Data([0x01, 0x00, 0x00, 0x00]) // 4-byte LunaStorage prefix
+        wrapped.append(contentsOf: [0x1F, 0x8B, 0x08, 0x00, 0, 0, 0, 0, 0, 0xFF]) // RFC 1952 gzip header
+        wrapped.append(contentsOf: deflateBuf[0..<encodedCount])
+        var isizeLE = UInt32(srcBytes.count).littleEndian
+        wrapped.append(contentsOf: [0, 0, 0, 0]) // CRC32 placeholder (unused by Compression inflate)
+        withUnsafeBytes(of: &isizeLE) { wrapped.append(contentsOf: $0) }
+
+        let snapshot = try XCTUnwrap(SodaMusicLocalReader.parseQueueCache(data: wrapped))
+        XCTAssertEqual(snapshot.trackId, "7614687285402372148")
+        XCTAssertEqual(snapshot.title, "旧梦沉夜")
+        XCTAssertEqual(snapshot.artist, "听风听雨听己")
+        XCTAssertEqual(snapshot.durationSeconds, 135.04, accuracy: 0.01)
+        XCTAssertEqual(snapshot.accentHex, "#b17a4e")
+
+        // 3. MessagePack-encoded synced lyrics extraction from entries.db format
+        let krcBytes = Array(krc.utf8)
+        var entriesBlob = Data("prefix_7614687285402372148_meta_hide_request_lyrics_type_translation_contributor".utf8)
+        entriesBlob.append(0xDA) // str16
+        entriesBlob.append(UInt8((krcBytes.count >> 8) & 0xFF))
+        entriesBlob.append(UInt8(krcBytes.count & 0xFF))
+        entriesBlob.append(contentsOf: krcBytes)
+        entriesBlob.append(contentsOf: Data("trailing_binary_garbage".utf8))
+
+        let extracted = try XCTUnwrap(SodaMusicLocalReader.extractSyncedLyrics(trackId: "7614687285402372148", from: entriesBlob))
+        XCTAssertEqual(extracted, krc)
+
+        // 4. Wall-clock playback progression stays drift-free and only emits when the active lyric line index changes
+        let svc = MusicNowPlayingService()
+        svc.selectPreset(.midnightRain, autoPlay: true)
+        let t0 = Date(timeIntervalSince1970: 1_760_000_000)
+        svc.anchorPlaybackClock(elapsed: 0.0, at: t0)
+        // First query at t0+1.2s emits line 0; second query at t0+3.5s (still line 0) returns nil
+        XCTAssertNotNil(svc.advanceWallClockIfLyricLineChanged(now: t0.addingTimeInterval(1.2)))
+        XCTAssertNil(svc.advanceWallClockIfLyricLineChanged(now: t0.addingTimeInterval(3.5)))
+        // At t0+6.2s (crosses 6.0s line boundary) emits updated track with exact wall-clock elapsed
+        let advanced = try XCTUnwrap(svc.advanceWallClockIfLyricLineChanged(now: t0.addingTimeInterval(6.2)))
+        XCTAssertEqual(advanced.elapsedSeconds, 6.2, accuracy: 0.01)
+
+        // 5. Soda Music Accessibility bottom-bar clock parser
+        let mmss = try XCTUnwrap(SodaMusicLocalReader.parsePlayerBarTimeText("01:05 / 03:48"))
+        XCTAssertEqual(mmss.elapsedSeconds, 65.0, accuracy: 0.01)
+        XCTAssertEqual(mmss.durationSeconds, 228.0, accuracy: 0.01)
+        let hhmmss = try XCTUnwrap(SodaMusicLocalReader.parsePlayerBarTimeText("1:02:05 / 1:10:00"))
+        XCTAssertEqual(hhmmss.elapsedSeconds, 3725.0, accuracy: 0.01)
+        XCTAssertEqual(hhmmss.durationSeconds, 4200.0, accuracy: 0.01)
+        XCTAssertNil(SodaMusicLocalReader.parsePlayerBarTimeText("05:00 / 03:00"))
+        XCTAssertNil(SodaMusicLocalReader.parsePlayerBarTimeText("https://example.com/800:800.jpg"))
+    }
+
+    func testAuditP0RegressionsDidaRecurringDuplicateIdICSValarmAndCalendarToday() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let yesterday = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 10)))
+        let today = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 10)))
+        let nextMonth = try XCTUnwrap(utc.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 10)))
+
+        // 1. Duplicate externalTaskId in localTodos must NEVER crash mergeRemoteTasks,
+        //    and a recurring Dida task completed yesterday whose remote dueDate moved to next month must stay completed!
+        let dup1 = TodoItem(
+            title: "每月还白条",
+            status: .completed,
+            dueDate: yesterday,
+            completedAt: yesterday,
+            externalSource: .dida365,
+            externalTaskId: "rec-1",
+            externalProjectId: "proj-1"
+        )
+        let dup2 = TodoItem(
+            title: "每月还白条",
+            status: .backlog,
+            dueDate: yesterday,
+            externalSource: .dida365,
+            externalTaskId: "rec-1",
+            externalProjectId: "proj-1"
+        )
+        let failedProjectTodo = TodoItem(
+            title: "网络波动清单里的任务",
+            status: .inProgress,
+            dueDate: today,
+            externalSource: .dida365,
+            externalTaskId: "fail-1",
+            externalProjectId: "proj-failed"
+        )
+        let remoteNextCycle = TodoItem(
+            title: "每月还白条",
+            status: .backlog,
+            dueDate: nextMonth,
+            externalSource: .dida365,
+            externalTaskId: "rec-1",
+            externalProjectId: "proj-1"
+        )
+        let merged = DidaTickTickSyncService.mergeRemoteTasks(
+            [remoteNextCycle],
+            into: [dup1, dup2, failedProjectTodo],
+            failedProjectIds: ["proj-failed"],
+            now: today,
+            calendar: utc
+        )
+        XCTAssertEqual(merged.count, 2)
+        let recMerged = try XCTUnwrap(merged.first { $0.externalTaskId == "rec-1" })
+        XCTAssertEqual(recMerged.status, .completed, "Recurring task due in future month must stay completed across midnight")
+        XCTAssertTrue(merged.contains { $0.externalTaskId == "fail-1" && $0.status == .inProgress }, "Failed project tasks must be preserved")
+
+        // 2. ICS parser must ignore nested VALARM SUMMARY/DESCRIPTION and respect TZID
+        let icsWithValarm = """
+        BEGIN:VCALENDAR
+        BEGIN:VEVENT
+        UID:wecom-valarm-1
+        SUMMARY:核心需求评审
+        DTSTART;TZID=Asia/Shanghai:20261217T183000
+        DTEND;TZID=Asia/Shanghai:20261217T193000
+        DESCRIPTION:入会链接 https://meeting.tencent.com/dm/realmeeting
+        BEGIN:VALARM
+        ACTION:DISPLAY
+        SUMMARY:提醒闹钟
+        DESCRIPTION:15分钟前提醒
+        END:VALARM
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let parsedEvents = CalendarMeetingService.parseICSEvents(icsWithValarm, now: today, sourceName: "企业微信")
+        XCTAssertEqual(parsedEvents.count, 1)
+        XCTAssertEqual(parsedEvents[0].title, "核心需求评审")
+        XCTAssertEqual(parsedEvents[0].meetingURL, "https://meeting.tencent.com/dm/realmeeting")
+        // 18:30 Asia/Shanghai == 10:30 UTC (30 mins after `today` = 10:00 UTC)
+        XCTAssertEqual(parsedEvents[0].minutesUntilStart(from: today), 30)
+
+        // 3. CalendarGridGenerator.isToday must NOT mark another year's referenceDate as today
+        let distantMonth = try XCTUnwrap(utc.date(from: DateComponents(year: 2020, month: 1, day: 15)))
+        let cells2020 = CalendarGridGenerator.generateCells(for: .month, referenceDate: distantMonth, todos: [], focusMinutesByDayKey: [:], calendar: utc)
+        XCTAssertFalse(cells2020.contains(where: \.isToday))
+
+        // 4. Case-insensitive APFS zip staging must succeed for Report.txt + report.txt
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("AuraCaseZip_\(UUID().uuidString)", isDirectory: true)
+        let dirA = tmpDir.appendingPathComponent("A", isDirectory: true)
+        let dirB = tmpDir.appendingPathComponent("B", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let fA = dirA.appendingPathComponent("Report.txt")
+        let fB = dirB.appendingPathComponent("report.txt")
+        try Data("A".utf8).write(to: fA)
+        try Data("B".utf8).write(to: fB)
+        let itemA = try XCTUnwrap(FileShelfService.makeShelfItem(from: fA))
+        let itemB = try XCTUnwrap(FileShelfService.makeShelfItem(from: fB))
+        let zipOut = FileShelfService.compressItemsToZip([itemA, itemB], outputDirectory: tmpDir)
+        XCTAssertNotNil(zipOut)
+    }
+
+    func testSelfTemporaryArtifactCleanupPreservesActiveAndThirdPartyFiles() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("AuraCleanupTest_\(UUID().uuidString)", isDirectory: true)
+        let archives = root.appendingPathComponent("AuraNotchShelfArchives", isDirectory: true)
+        let staging = root.appendingPathComponent("AuraNotchZipStaging_deadbeef", isDirectory: true)
+        let support = root.appendingPathComponent("Support", isDirectory: true)
+        try fm.createDirectory(at: archives, withIntermediateDirectories: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        try fm.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let oldArchive = archives.appendingPathComponent("old.zip")
+        let activeArchive = archives.appendingPathComponent("active.zip")
+        let recentArchive = archives.appendingPathComponent("recent.zip")
+        let stagingFile = staging.appendingPathComponent("staged.bin")
+        let oldBackup = support.appendingPathComponent("auranotch_state_v1.corrupted_1234.json")
+        let thirdPartyFile = root.appendingPathComponent("unrelated_user_file.txt")
+
+        let payload = Data(repeating: 0x42, count: 1024)
+        for url in [oldArchive, activeArchive, recentArchive, stagingFile, oldBackup, thirdPartyFile] {
+            try payload.write(to: url)
+        }
+
+        let now = Date()
+        let tenDaysAgo = now.addingTimeInterval(-10 * 86_400)
+        for url in [oldArchive, activeArchive, staging, oldBackup] {
+            try fm.setAttributes([.modificationDate: tenDaysAgo], ofItemAtPath: url.path)
+        }
+
+        // Auto mode (olderThanDays: 7): removes oldArchive, staging, oldBackup; preserves activeArchive, recentArchive, thirdPartyFile
+        let autoReport = FileShelfService.cleanupTemporaryArtifacts(
+            olderThanDays: 7,
+            activeShelfPaths: [activeArchive.path],
+            tempDirectory: root,
+            appSupportDirectory: support,
+            now: now
+        )
+        XCTAssertEqual(autoReport.removedFileCount, 3)
+        XCTAssertGreaterThanOrEqual(autoReport.freedBytes, 3072)
+        XCTAssertFalse(fm.fileExists(atPath: oldArchive.path))
+        XCTAssertFalse(fm.fileExists(atPath: staging.path))
+        XCTAssertFalse(fm.fileExists(atPath: oldBackup.path))
+        XCTAssertTrue(fm.fileExists(atPath: activeArchive.path))
+        XCTAssertTrue(fm.fileExists(atPath: recentArchive.path))
+        XCTAssertTrue(fm.fileExists(atPath: thirdPartyFile.path))
+
+        // Manual mode (olderThanDays: 0): also removes recentArchive while STILL preserving activeArchive & thirdPartyFile
+        let manualReport = FileShelfService.cleanupTemporaryArtifacts(
+            olderThanDays: 0,
+            activeShelfPaths: [activeArchive.path],
+            tempDirectory: root,
+            appSupportDirectory: support,
+            now: now
+        )
+        XCTAssertEqual(manualReport.removedFileCount, 1)
+        XCTAssertFalse(fm.fileExists(atPath: recentArchive.path))
+        XCTAssertTrue(fm.fileExists(atPath: activeArchive.path))
+        XCTAssertTrue(fm.fileExists(atPath: thirdPartyFile.path))
+
+        XCTAssertGreaterThan(SystemMonitorService.readAvailableDiskGB(), 0.0)
+        XCTAssertTrue(QuickActionShortcut.defaultShortcuts.contains { $0.actionKind == .cleanMemoryAndDisk })
     }
 }
 

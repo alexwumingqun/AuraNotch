@@ -103,9 +103,16 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
 EOF
 
 ENTITLEMENTS="${AURA_ENTITLEMENTS:-$PROJECT_DIR/Resources/AuraNotch-Direct.entitlements}"
-SIGN_IDENTITY="${AURA_SIGN_IDENTITY:--}"
+if [ -n "${AURA_SIGN_IDENTITY:-}" ]; then
+    SIGN_IDENTITY="$AURA_SIGN_IDENTITY"
+elif security find-identity -p codesigning 2>/dev/null | grep -q '"AuraNotch Local Dev"'; then
+    SIGN_IDENTITY="AuraNotch Local Dev"
+    echo "🔐 Using local code-signing identity: $SIGN_IDENTITY"
+else
+    SIGN_IDENTITY="-"
+fi
 SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
-if [ "$SIGN_IDENTITY" != "-" ]; then
+if [[ "$SIGN_IDENTITY" == Developer\ ID* ]] || [ "${AURA_NOTARIZE:-0}" = "1" ]; then
     SIGN_ARGS+=(--options runtime --timestamp)
 fi
 if [ -f "$ENTITLEMENTS" ]; then

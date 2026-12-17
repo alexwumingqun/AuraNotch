@@ -30,10 +30,12 @@ public enum DidaSyncError: LocalizedError, Sendable {
 public struct DidaSyncResult: Sendable {
     public let projects: [DidaProject]
     public let remoteTodos: [TodoItem]
+    public let failedProjectIds: Set<String>
 
-    public init(projects: [DidaProject], remoteTodos: [TodoItem]) {
+    public init(projects: [DidaProject], remoteTodos: [TodoItem], failedProjectIds: Set<String> = []) {
         self.projects = projects
         self.remoteTodos = remoteTodos
+        self.failedProjectIds = failedProjectIds
     }
 }
 
@@ -140,7 +142,7 @@ public struct DidaTickTickSyncService: Sendable {
         guard !token.isEmpty else { throw DidaSyncError.missingAccessToken }
 
         let projects = try await fetchProjects(region: config.region, accessToken: token)
-        let projectNameById = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0.name) })
+        let projectNameById = Dictionary(projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
 
         var targetProjectIds: [String]
         if config.selectedProjectIds.isEmpty {
@@ -155,24 +157,31 @@ public struct DidaTickTickSyncService: Sendable {
 
         var collected: [TodoItem] = []
         var seenTaskIds = Set<String>()
+        var failedProjectIds = Set<String>()
 
         for projectId in targetProjectIds {
-            guard let tasks = try? await fetchProjectTasks(
-                region: config.region,
-                accessToken: token,
-                projectId: projectId,
-                projectName: projectId == "inbox" ? "收集箱" : (projectNameById[projectId] ?? "滴答清单")
-            ) else {
-                continue
-            }
-            for task in tasks {
-                if let extId = task.externalTaskId, seenTaskIds.insert(extId).inserted {
-                    collected.append(task)
+            do {
+                let tasks = try await fetchProjectTasks(
+                    region: config.region,
+                    accessToken: token,
+                    projectId: projectId,
+                    projectName: projectId == "inbox" ? "收集箱" : (projectNameById[projectId] ?? "滴答清单")
+                )
+                for task in tasks {
+                    if let extId = task.externalTaskId, seenTaskIds.insert(extId).inserted {
+                        collected.append(task)
+                    }
                 }
+            } catch {
+                failedProjectIds.insert(projectId)
             }
         }
 
-        return DidaSyncResult(projects: projects, remoteTodos: collected)
+        if !targetProjectIds.isEmpty && failedProjectIds.count == targetProjectIds.count {
+            throw DidaSyncError.httpError(statusCode: 0, message: "所有清单拉取失败，请检查网络连接")
+        }
+
+        return DidaSyncResult(projects: projects, remoteTodos: collected, failedProjectIds: failedProjectIds)
     }
 
     private func fetchProjectTasks(
@@ -341,21 +350,30 @@ public struct DidaTickTickSyncService: Sendable {
     public static func mergeRemoteTasks(
         _ remoteTodos: [TodoItem],
         into localTodos: [TodoItem],
+        failedProjectIds: Set<String> = [],
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [TodoItem] {
+        // Use uniquingKeysWith so concurrent addTodo + sync races can never fatalError on duplicate externalTaskId
         let existingDidaByExtId: [String: TodoItem] = Dictionary(
-            uniqueKeysWithValues: localTodos.compactMap { item in
+            localTodos.compactMap { item in
                 guard item.isFromDida, let extId = item.externalTaskId else { return nil }
                 return (extId, item)
+            },
+            uniquingKeysWith: { first, second in
+                // Prefer completed or higher-progress local record when deduplicating
+                if first.status == .completed { return first }
+                if second.status == .completed { return second }
+                return first.completedPomodoros >= second.completedPomodoros ? first : second
             }
         )
 
+        let todayStart = calendar.startOfDay(for: now)
         var remoteIds = Set<String>()
         var mergedDida: [TodoItem] = []
         for remote in remoteTodos {
             if let extId = remote.externalTaskId {
-                remoteIds.insert(extId)
+                guard remoteIds.insert(extId).inserted else { continue }
                 if let existing = existingDidaByExtId[extId] {
                     var updated = existing
                     updated.title = remote.title
@@ -365,10 +383,12 @@ public struct DidaTickTickSyncService: Sendable {
                     updated.dueDate = remote.dueDate
                     updated.externalProjectId = remote.externalProjectId
 
-                    // Keep completed status if the user completed this task today (e.g. recurring task advanced to next cycle, or API write still settling).
+                    // For recurring tasks completed in Dida365, Dida keeps the same taskId and advances dueDate
+                    // to the next cycle (e.g. next week/month/year). Keep it completed until that due date actually arrives!
                     if updated.status == .completed {
                         let completedToday = updated.completedAt.map { calendar.isDate($0, inSameDayAs: now) } ?? false
-                        if !completedToday {
+                        let dueInFuture = calendar.startOfDay(for: remote.dueDate) > todayStart
+                        if !completedToday && !dueInFuture {
                             updated.status = .backlog
                             updated.completedAt = nil
                         }
@@ -380,19 +400,35 @@ public struct DidaTickTickSyncService: Sendable {
             mergedDida.append(remote)
         }
 
-        // Preserve locally completed Dida tasks that are no longer in the remote incomplete list (completed on Dida)
+        // Preserve locally completed Dida tasks (cap to recent 120 to avoid unbounded growth)
+        // AND preserve existing local Dida tasks belonging to projects that failed transiently during this sync.
+        var seenRetainedIds = Set<String>()
         let retainedCompletedDida = localTodos.filter { item in
             guard item.isFromDida,
                   item.status == .completed,
                   let extId = item.externalTaskId,
-                  !remoteIds.contains(extId) else {
+                  !remoteIds.contains(extId),
+                  seenRetainedIds.insert(extId).inserted else {
+                return false
+            }
+            return true
+        }.prefix(120)
+
+        let preservedFailedProjectDida = localTodos.filter { item in
+            guard item.isFromDida,
+                  item.status != .completed,
+                  let extId = item.externalTaskId,
+                  !remoteIds.contains(extId),
+                  let projId = item.externalProjectId,
+                  failedProjectIds.contains(projId),
+                  seenRetainedIds.insert(extId).inserted else {
                 return false
             }
             return true
         }
 
         let pureLocal = localTodos.filter { !$0.isFromDida }
-        return mergedDida + retainedCompletedDida + pureLocal
+        return mergedDida + Array(preservedFailedProjectDida) + Array(retainedCompletedDida) + pureLocal
     }
 
     public static func priorityFromDida(_ raw: Int) -> TodoPriority {
@@ -456,12 +492,14 @@ public struct DidaTickTickSyncService: Sendable {
 public final class DidaOAuthLoopbackServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.auranotch.dida.oauth.loopback")
     private var listener: NWListener?
+    private var timeoutWorkItem: DispatchWorkItem?
     private var finished = false
 
     public init() {}
 
     deinit {
-        stop()
+        timeoutWorkItem?.cancel()
+        listener?.cancel()
     }
 
     public func start(
@@ -469,44 +507,57 @@ public final class DidaOAuthLoopbackServer: @unchecked Sendable {
         onCallback: @Sendable @escaping (_ code: String, _ state: String?) -> Void,
         onError: @Sendable @escaping (_ message: String) -> Void
     ) {
-        stop()
-        finished = false
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.stopOnQueue()
+            self.finished = false
 
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
-            onError("本地回调端口无效")
-            return
-        }
+            guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+                onError("本地回调端口无效")
+                return
+            }
 
-        do {
-            let params = NWParameters.tcp
-            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
-            let nwListener = try NWListener(using: params)
-            self.listener = nwListener
+            do {
+                let params = NWParameters.tcp
+                params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
+                let nwListener = try NWListener(using: params)
+                self.listener = nwListener
 
-            nwListener.stateUpdateHandler = { [weak self] state in
-                if case .failed(let err) = state {
-                    self?.stop()
-                    onError("本地授权回调监听启动失败：\(err.localizedDescription)")
+                nwListener.stateUpdateHandler = { [weak self] state in
+                    if case .failed(let err) = state {
+                        self?.stopOnQueue()
+                        onError("本地授权回调监听启动失败：\(err.localizedDescription)")
+                    }
                 }
-            }
 
-            nwListener.newConnectionHandler = { [weak self] connection in
-                self?.handle(connection: connection, onCallback: onCallback)
-            }
+                nwListener.newConnectionHandler = { [weak self] connection in
+                    self?.handle(connection: connection, onCallback: onCallback)
+                }
 
-            nwListener.start(queue: queue)
+                nwListener.start(queue: self.queue)
 
-            // Auto-stop after 5 minutes if user abandons browser login
-            queue.asyncAfter(deadline: .now() + 300) { [weak self] in
-                guard let self, !self.finished else { return }
-                self.stop()
+                // Auto-stop after 5 minutes if user abandons browser login (cancelled on restart)
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, !self.finished else { return }
+                    self.stopOnQueue()
+                }
+                self.timeoutWorkItem = work
+                self.queue.asyncAfter(deadline: .now() + 300, execute: work)
+            } catch {
+                onError("无法启动本地回环监听 (127.0.0.1:\(port))：\(error.localizedDescription)")
             }
-        } catch {
-            onError("无法启动本地回环监听 (127.0.0.1:\(port))：\(error.localizedDescription)")
         }
     }
 
     public func stop() {
+        queue.async { [weak self] in
+            self?.stopOnQueue()
+        }
+    }
+
+    private func stopOnQueue() {
+        timeoutWorkItem?.cancel()
+        timeoutWorkItem = nil
         listener?.cancel()
         listener = nil
     }

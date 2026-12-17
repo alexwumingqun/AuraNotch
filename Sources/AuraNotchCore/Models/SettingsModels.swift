@@ -184,6 +184,7 @@ public struct QuickActionShortcut: Identifiable, Codable, Equatable, Sendable {
         case openActivityMonitor
         case triggerHydrationAlert
         case openFloatingAICapsule
+        case cleanMemoryAndDisk
     }
 
     public init(
@@ -242,6 +243,14 @@ public struct QuickActionShortcut: Identifiable, Codable, Equatable, Sendable {
             sfSymbol: "menubar.dock.rectangle",
             accentHex: "#F59E0B",
             actionKind: .toggleDesktopIcons
+        ),
+        QuickActionShortcut(
+            id: "clean_memory_disk",
+            title: "清理缓存释放空间",
+            subtitle: "释放内存缓存与临时归档文件",
+            sfSymbol: "sparkles.rectangle.stack",
+            accentHex: "#14B8A6",
+            actionKind: .cleanMemoryAndDisk
         ),
         QuickActionShortcut(
             id: "lock_screen",
@@ -320,6 +329,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
     public var wecomICSURL: String
     public var enableAutomaticUpdateCheck: Bool
     public var appLanguage: AppLanguage
+    public var enableResourceGuardAlerts: Bool
 
     public init(
         morphology: NotchMorphology = .classicNotch,
@@ -371,7 +381,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         enableSystemCalendarSync: Bool = false,
         wecomICSURL: String = "",
         enableAutomaticUpdateCheck: Bool = true,
-        appLanguage: AppLanguage = .system
+        appLanguage: AppLanguage = .system,
+        enableResourceGuardAlerts: Bool = true
     ) {
         self.morphology = morphology
         self.materialStyle = materialStyle
@@ -423,6 +434,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.wecomICSURL = wecomICSURL
         self.enableAutomaticUpdateCheck = enableAutomaticUpdateCheck
         self.appLanguage = appLanguage
+        self.enableResourceGuardAlerts = enableResourceGuardAlerts
     }
 
     enum CodingKeys: String, CodingKey {
@@ -436,7 +448,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         case enableHydrationReminder, hydrationIntervalMinutes, enableSedentaryReminder, sedentaryIntervalMinutes
         case enableBedtimeReminder, bedtimeHour, enableChargingAnimation, enableActiveAppLinkageNotification, notificationSoundEnabled
         case weatherCity, didaSync, openCode
-        case enableClipboardHistory, enableHardwareHUD, enableBluetoothPopup, enableSystemCalendarSync, wecomICSURL, enableAutomaticUpdateCheck, appLanguage
+        case enableClipboardHistory, enableHardwareHUD, enableBluetoothPopup, enableSystemCalendarSync, wecomICSURL, enableAutomaticUpdateCheck, appLanguage, enableResourceGuardAlerts
     }
 
     public init(from decoder: Decoder) throws {
@@ -497,6 +509,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.wecomICSURL = (try? c.decodeIfPresent(String.self, forKey: .wecomICSURL)) ?? d.wecomICSURL
         self.enableAutomaticUpdateCheck = (try? c.decodeIfPresent(Bool.self, forKey: .enableAutomaticUpdateCheck)) ?? d.enableAutomaticUpdateCheck
         self.appLanguage = (try? c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage)) ?? d.appLanguage
+        self.enableResourceGuardAlerts = (try? c.decodeIfPresent(Bool.self, forKey: .enableResourceGuardAlerts)) ?? d.enableResourceGuardAlerts
     }
 
     /// Encodes all user preferences while intentionally excluding `aiAPIKey`,
@@ -553,6 +566,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         try c.encode(wecomICSURL, forKey: .wecomICSURL)
         try c.encode(enableAutomaticUpdateCheck, forKey: .enableAutomaticUpdateCheck)
         try c.encode(appLanguage, forKey: .appLanguage)
+        try c.encode(enableResourceGuardAlerts, forKey: .enableResourceGuardAlerts)
     }
 }
 

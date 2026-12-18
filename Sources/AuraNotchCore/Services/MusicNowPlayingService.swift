@@ -24,6 +24,7 @@ public final class MusicNowPlayingService {
     private var lastSodaHasSyncedLyrics: Bool = false
     private var lastSodaAXElapsed: Double? = nil
     private var sodaAXStaleTicks: Int = 0
+    private var sodaAXPendingResumeElapsed: Double? = nil
     private var lastOnExternalTrackUpdate: (@MainActor (NowPlayingTrack) -> Void)? = nil
     private var playbackAnchorDate: Date? = nil
     private var playbackAnchorElapsed: Double = 0.0
@@ -232,6 +233,7 @@ public final class MusicNowPlayingService {
                 clearPlaybackClock(preservingElapsed: track.elapsedSeconds)
                 lastSodaAXElapsed = nil
                 sodaAXStaleTicks = 0
+                sodaAXPendingResumeElapsed = nil
                 onExternalTrackUpdate?(track)
             }
 
@@ -301,6 +303,7 @@ public final class MusicNowPlayingService {
                                 } else {
                                     self.lastSodaAXElapsed = nil
                                     self.sodaAXStaleTicks = 0
+                                    self.sodaAXPendingResumeElapsed = nil
                                     self.track = externalTrack
                                     if let ax = polled.sodaAXProgress {
                                         if ax.durationSeconds > 10 {
@@ -402,7 +405,7 @@ public final class MusicNowPlayingService {
         track.elapsedSeconds = total >= dur ? total.truncatingRemainder(dividingBy: dur) : total
     }
 
-    private func applySodaAccessibilityProgress(
+    internal func applySodaAccessibilityProgress(
         _ ax: SodaMusicLocalReader.AXProgressSnapshot,
         onUpdate: (@MainActor (NowPlayingTrack) -> Void)?
     ) {
@@ -414,6 +417,7 @@ public final class MusicNowPlayingService {
         lastSodaAXElapsed = ax.elapsedSeconds
 
         if let prevAX, abs(ax.elapsedSeconds - prevAX) < 0.01 {
+            sodaAXPendingResumeElapsed = nil
             sodaAXStaleTicks += 1
             // Two consecutive 1-second polls at the exact same second means 汽水音乐 is paused
             if sodaAXStaleTicks >= 2 && track.isPlaying {
@@ -429,13 +433,36 @@ public final class MusicNowPlayingService {
             return
         }
 
-        // Timestamp moved: actively playing (or resumed / seeked)
+        // Timestamp moved
         sodaAXStaleTicks = 0
         let wasPaused = !track.isPlaying
-        track.isPlaying = true
+
+        if wasPaused {
+            // While paused, a single jump could be the user scrubbing the timeline rather than pressing Play.
+            // Immediately sync lyrics to the scrubbed position without flipping `isPlaying = true`;
+            // require a second consecutive natural forward tick (+0.2s .. +4.0s) to confirm resumed playback.
+            if let pending = sodaAXPendingResumeElapsed {
+                let forwardDelta = ax.elapsedSeconds - pending
+                if forwardDelta >= 0.2 && forwardDelta <= 4.0 {
+                    sodaAXPendingResumeElapsed = nil
+                    track.isPlaying = true
+                    anchorPlaybackClock(elapsed: ax.elapsedSeconds + 0.15, at: Date())
+                    syncPlaybackClock(now: Date())
+                    onUpdate?(track)
+                    return
+                }
+            }
+            sodaAXPendingResumeElapsed = ax.elapsedSeconds
+            track.elapsedSeconds = ax.elapsedSeconds
+            clearPlaybackClock(preservingElapsed: ax.elapsedSeconds)
+            onUpdate?(track)
+            return
+        }
+
+        sodaAXPendingResumeElapsed = nil
         syncPlaybackClock(now: Date())
         let drift = abs(ax.elapsedSeconds - track.elapsedSeconds)
-        if wasPaused || playbackAnchorDate == nil || drift >= 1.2 {
+        if playbackAnchorDate == nil || drift >= 1.2 {
             // Re-anchor wall clock to the live AX second (+0.15s midpoint smoothing)
             anchorPlaybackClock(elapsed: ax.elapsedSeconds + 0.15, at: Date())
             syncPlaybackClock(now: Date())
@@ -513,13 +540,67 @@ public final class MusicNowPlayingService {
         return nil
     }
 
+    /// Normalizes song titles / artist names for fuzzy comparison (strips parenthetical edition tags, whitespace & punctuation).
+    private nonisolated static func normalizeLyricsMatchText(_ raw: String) -> String {
+        var text = raw.lowercased()
+        // Strip parenthetical edition/live/version suffixes such as "(Live)", "（伴奏）", "[feat. ...]"
+        if let regex = try? NSRegularExpression(pattern: #"\s*[\(\[（【][^\)\]）】]*[\)\]）】]"#) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+        }
+        let scalars = text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || ($0.value >= 0x4E00 && $0.value <= 0x9FFF) }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
+    /// Scores how well a NetEase Cloud Music search candidate matches the currently playing track.
+    /// Returns `0` when mismatched (must be rejected to avoid caching wrong lyrics), higher scores for closer matches.
+    public nonisolated static func netEaseSongMatchScore(
+        candidateTitle: String,
+        candidateArtists: [String],
+        expectedTitle: String,
+        expectedArtist: String
+    ) -> Int {
+        let expTitle = normalizeLyricsMatchText(expectedTitle)
+        let candTitle = normalizeLyricsMatchText(candidateTitle)
+        guard !expTitle.isEmpty, !candTitle.isEmpty else { return 0 }
+
+        let titleExact = (candTitle == expTitle)
+        let titleContains = !titleExact && (candTitle.contains(expTitle) || expTitle.contains(candTitle))
+            && min(candTitle.count, expTitle.count) >= max(2, max(candTitle.count, expTitle.count) / 2)
+        guard titleExact || titleContains else { return 0 }
+
+        let expArtist = normalizeLyricsMatchText(expectedArtist)
+        if expArtist.isEmpty {
+            return titleExact ? 3 : 2
+        }
+
+        let normArtists = candidateArtists.map(normalizeLyricsMatchText).filter { !$0.isEmpty }
+        guard !normArtists.isEmpty else {
+            return titleExact ? 1 : 0
+        }
+
+        // Split multi-artist credits (e.g. "周杰伦 / 费玉清", "A & B") so any overlapping main artist qualifies
+        let expectedTokens = expectedArtist
+            .components(separatedBy: CharacterSet(charactersIn: "/,&、·+"))
+            .map(normalizeLyricsMatchText)
+            .filter { !$0.isEmpty }
+        let artistMatched = normArtists.contains { candArt in
+            candArt == expArtist
+                || candArt.contains(expArtist)
+                || expArtist.contains(candArt)
+                || expectedTokens.contains(where: { tok in candArt == tok || candArt.contains(tok) || tok.contains(candArt) })
+        }
+        guard artistMatched else { return 0 }
+        return titleExact ? 4 : 3
+    }
+
     private static func requestLyricsFromNetEase(title: String, artist: String) async -> String? {
         let keyword = artist.isEmpty ? title : "\(title) \(artist)"
         var searchComps = URLComponents(string: "https://music.163.com/api/search/get")
         searchComps?.queryItems = [
             URLQueryItem(name: "s", value: keyword),
             URLQueryItem(name: "type", value: "1"),
-            URLQueryItem(name: "limit", value: "3")
+            URLQueryItem(name: "limit", value: "5")
         ]
         guard let searchURL = searchComps?.url else { return nil }
 
@@ -536,9 +617,23 @@ public final class MusicNowPlayingService {
                   let songs = result["songs"] as? [[String: Any]] else {
                 return nil
             }
-            for song in songs.prefix(3) {
-                guard let songId = song["id"] as? Int else { continue }
-                guard let lyricURL = URL(string: "https://music.163.com/api/song/lyric?id=\(songId)&lv=1") else { continue }
+            // Rank candidates by title + artist match score and reject mismatched covers/different songs
+            let matchedSongs: [(songId: Int, score: Int)] = songs.prefix(5).compactMap { song in
+                guard let songId = song["id"] as? Int,
+                      let candName = song["name"] as? String else { return nil }
+                let rawArtists = (song["artists"] as? [[String: Any]]) ?? (song["ar"] as? [[String: Any]]) ?? []
+                let candArtists = rawArtists.compactMap { $0["name"] as? String }
+                let score = netEaseSongMatchScore(
+                    candidateTitle: candName,
+                    candidateArtists: candArtists,
+                    expectedTitle: title,
+                    expectedArtist: artist
+                )
+                return score > 0 ? (songId, score) : nil
+            }.sorted { $0.score > $1.score }
+
+            for entry in matchedSongs.prefix(3) {
+                guard let lyricURL = URL(string: "https://music.163.com/api/song/lyric?id=\(entry.songId)&lv=1") else { continue }
                 var lyricReq = URLRequest(url: lyricURL)
                 lyricReq.timeoutInterval = 4.0
                 lyricReq.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
@@ -1089,6 +1184,32 @@ public enum SodaMusicLocalReader {
             return nil
         }
 
+        // Prioritize the main window (and largest window by area) so mini-players or popups cannot override the primary player bar
+        var mainWinObj: AnyObject?
+        let mainWindow: AXUIElement? = (AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &mainWinObj) == .success && mainWinObj != nil && CFGetTypeID(mainWinObj!) == AXUIElementGetTypeID())
+            ? (mainWinObj as! AXUIElement)
+            : nil
+
+        func windowArea(_ win: AXUIElement) -> CGFloat {
+            var sizeObj: AnyObject?
+            if AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sizeObj) == .success,
+               let sv = sizeObj,
+               CFGetTypeID(sv) == AXValueGetTypeID() {
+                var sz = CGSize.zero
+                if AXValueGetValue(sv as! AXValue, .cgSize, &sz) {
+                    return max(0, sz.width) * max(0, sz.height)
+                }
+            }
+            return 0
+        }
+
+        let orderedWindows: [AXUIElement] = windows.sorted { lhs, rhs in
+            let lMain = mainWindow.map { CFEqual(lhs, $0) } ?? false
+            let rMain = mainWindow.map { CFEqual(rhs, $0) } ?? false
+            if lMain != rMain { return lMain }
+            return windowArea(lhs) > windowArea(rhs)
+        }
+
         var bestSnapshot: AXProgressSnapshot? = nil
         var bestElement: AXUIElement? = nil
         var bestY: CGFloat = -.greatestFiniteMagnitude
@@ -1134,8 +1255,11 @@ public enum SodaMusicLocalReader {
             }
         }
 
-        for win in windows {
+        for win in orderedWindows {
+            visited = 0
             walk(win, depth: 1)
+            // Stop once the highest-priority (main / largest) window yields a live playback clock
+            if bestElement != nil { break }
         }
 
         if let bestElement {

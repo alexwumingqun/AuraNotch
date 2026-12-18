@@ -44,6 +44,12 @@ public struct BluetoothDeviceEvent: Equatable, Sendable {
 /// Lightweight CoreAudio + DisplayServices + IOBluetooth hardware monitor for Notch HUD and device popups.
 @MainActor
 public final class HardwareHUDMonitor: NSObject {
+    public nonisolated static let hudTaskIDPrefix = "hud."
+
+    public nonisolated static func isHardwareHUDTaskID(_ id: String) -> Bool {
+        id.hasPrefix(hudTaskIDPrefix)
+    }
+
     private var lastVolume: Float?
     private var lastMuted: Bool?
     private var lastBrightness: Float?

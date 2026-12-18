@@ -149,12 +149,14 @@ public final class SystemMonitorService {
             let maxCap = max(1, (desc[kIOPSMaxCapacityKey as String] as? Int) ?? 100)
             let percent = min(100, max(0, Int((Double(current) / Double(maxCap) * 100.0).rounded())))
             let isChargingFlag = (desc[kIOPSIsChargingKey as String] as? Bool) ?? false
+            let isOnAC = (desc[kIOPSPowerSourceStateKey as String] as? String) == (kIOPSACPowerValue as String)
+            let isPluggedOrCharging = isChargingFlag || isOnAC
             let sourceType = desc[kIOPSTypeKey as String] as? String
             if sourceType == (kIOPSInternalBatteryType as String) {
-                return (percent, isChargingFlag)
+                return (percent, isPluggedOrCharging)
             }
             if fallbackBattery == nil {
-                fallbackBattery = (percent, isChargingFlag)
+                fallbackBattery = (percent, isPluggedOrCharging)
             }
         }
         return fallbackBattery ?? (100, true)

@@ -39,6 +39,8 @@ public final class AuraNotchStore: ObservableObject {
     @Published public var isDidaSyncing: Bool = false
     @Published public var didaSyncStatus: String = "未启用"
     @Published public var lastDidaSyncAt: Date? = nil
+    /// Persisted retry queue of locally completed Dida task IDs (`taskId -> projectId`) awaiting server confirmation.
+    public private(set) var pendingDidaCompletions: [String: String] = [:]
     @Published public var didaAccessToken: String = "" {
         didSet {
             if !isSavingSuppressed && didaAccessToken != oldValue {
@@ -123,15 +125,23 @@ public final class AuraNotchStore: ObservableObject {
     @Published public var isLoadingOpenCodeModels: Bool = false
     @Published public var isAIGenerating: Bool = false
 
-    private var cachedDetectedOpenCodePath: (customPath: String, resolved: String?)? = nil
+    private var cachedDetectedOpenCodePath: (customPath: String, resolved: String?, checkedAt: Date)? = nil
     public var detectedOpenCodePath: String? {
         let custom = settings.openCode.executablePath
+        let now = Date()
         if let cached = cachedDetectedOpenCodePath, cached.customPath == custom {
-            return cached.resolved
+            // Keep found path cached until custom path changes or manual refresh; expire negative (`nil`) cache after 30s
+            if cached.resolved != nil || now.timeIntervalSince(cached.checkedAt) < 30.0 {
+                return cached.resolved
+            }
         }
         let resolved = AIAssistantService.resolveOpenCodeExecutable(customPath: custom)
-        cachedDetectedOpenCodePath = (custom, resolved)
+        cachedDetectedOpenCodePath = (custom, resolved, now)
         return resolved
+    }
+
+    public func invalidateDetectedOpenCodePathCache() {
+        cachedDetectedOpenCodePath = nil
     }
 
     /// Groups `availableOpenCodeModels` by provider prefix (e.g. `opencode`, `amd`, `anthropic`) for clean menus.
@@ -181,8 +191,11 @@ public final class AuraNotchStore: ObservableObject {
     private var activeSharingPicker: NSSharingServicePicker?
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     public var onTrimUIImageCaches: (@MainActor () -> Void)? = nil
+    public var onStartScrollingScreenshot: (@MainActor () -> Void)? = nil
     private var lastMemoryGuardAlertAt: Date = .distantPast
     private var lastDiskGuardAlertAt: Date = .distantPast
+    private var isMemoryGuardAlertArmed: Bool = true
+    private var isDiskGuardAlertArmed: Bool = true
     nonisolated(unsafe) private var memoryPressureSource: DispatchSourceMemoryPressure?
     private var alertedMeetingIds = Set<String>()
     nonisolated(unsafe) private var hudDismissWorkItem: DispatchWorkItem?
@@ -505,9 +518,15 @@ public final class AuraNotchStore: ObservableObject {
         if todos[idx].status == .completed {
             todos[idx].status = .backlog
             todos[idx].completedAt = nil
+            todos[idx].completedForDueDate = nil
+            if let extId = todos[idx].externalTaskId {
+                pendingDidaCompletions.removeValue(forKey: extId)
+                saveStateToDisk()
+            }
         } else {
             todos[idx].status = .completed
             todos[idx].completedAt = Date()
+            todos[idx].completedForDueDate = todos[idx].dueDate
             if linkedTodoId == id {
                 linkedTodoId = nil
             }
@@ -520,24 +539,38 @@ public final class AuraNotchStore: ObservableObject {
         guard let idx = todos.firstIndex(where: { $0.id == id }) else { return }
         let wasCompleted = todos[idx].status == .completed
         todos[idx].status = status
-        todos[idx].completedAt = (status == .completed) ? Date() : nil
         if status == .completed {
+            todos[idx].completedAt = Date()
+            todos[idx].completedForDueDate = todos[idx].dueDate
             if linkedTodoId == id {
                 linkedTodoId = nil
             }
             if !wasCompleted {
                 pushDidaCompletionIfNeeded(for: todos[idx])
             }
+        } else {
+            todos[idx].completedAt = nil
+            todos[idx].completedForDueDate = nil
+            if let extId = todos[idx].externalTaskId {
+                pendingDidaCompletions.removeValue(forKey: extId)
+                saveStateToDisk()
+            }
         }
     }
 
     private func pushDidaCompletionIfNeeded(for item: TodoItem) {
-        guard settings.didaSync.enabled && settings.didaSync.autoSyncCompletion && !didaAccessToken.isEmpty,
+        guard settings.didaSync.enabled && settings.didaSync.autoSyncCompletion,
               item.isFromDida, let taskId = item.externalTaskId else {
             return
         }
         let projectId = item.externalProjectId ?? "inbox"
-        let token = didaAccessToken
+        // Always persist into the retry queue first so even offline/app-restart/API failure never loses completion
+        pendingDidaCompletions[taskId] = projectId
+        saveStateToDisk()
+
+        let token = didaAccessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+
         let region = settings.didaSync.region
         let title = item.title
         Task { [weak self] in
@@ -549,9 +582,21 @@ public final class AuraNotchStore: ObservableObject {
                     projectId: projectId,
                     taskId: taskId
                 )
+                self.pendingDidaCompletions.removeValue(forKey: taskId)
+                self.saveStateToDisk()
                 self.didaSyncStatus = "已同步完成：\(title)"
             } catch {
-                self.didaSyncStatus = "完成状态回写失败：\(error.localizedDescription)"
+                self.didaSyncStatus = "完成状态回写暂未成功（将在下次同步自动重试）：\(error.localizedDescription)"
+                self.triggerLiveNotification(
+                    LiveNotificationPayload(
+                        category: .systemStatus,
+                        title: AuraL10n.t("滴答完成状态回写暂未成功", en: "Dida365 Sync Retry Queued"),
+                        subtitle: "\(error.localizedDescription) · 已本地标记完成，将在下次同步自动重试",
+                        sfSymbol: "exclamationmark.arrow.triangle.2.circlepath",
+                        accentHex: "#F59E0B"
+                    ),
+                    playSoundOverride: false
+                )
             }
         }
     }
@@ -564,6 +609,9 @@ public final class AuraNotchStore: ObservableObject {
     public func deleteTodo(_ id: UUID) {
         let removedItem = todos.first(where: { $0.id == id })
         todos.removeAll { $0.id == id }
+        if let extId = removedItem?.externalTaskId {
+            pendingDidaCompletions.removeValue(forKey: extId)
+        }
         if linkedTodoId == id {
             linkedTodoId = nil
         }
@@ -683,13 +731,43 @@ public final class AuraNotchStore: ObservableObject {
         let config = settings.didaSync
 
         do {
+            // 1. Flush any queued local Dida completions BEFORE pulling remote state so retried completions stick
+            if config.autoSyncCompletion && !pendingDidaCompletions.isEmpty {
+                let queued = pendingDidaCompletions
+                for (taskId, projectId) in queued {
+                    do {
+                        try await didaService.completeTask(
+                            region: config.region,
+                            accessToken: token,
+                            projectId: projectId,
+                            taskId: taskId
+                        )
+                        pendingDidaCompletions.removeValue(forKey: taskId)
+                    } catch {
+                        // Keep in pendingDidaCompletions for next sync retry
+                    }
+                }
+            }
+
+            // 2. Pull remote Dida projects & active tasks
             let result = try await didaService.syncAll(config: config, accessToken: token)
             didaProjects = result.projects
+
+            // Drop pending entries that Dida no longer reports as active (already archived on server)
+            let activeRemoteIds = Set(result.remoteTodos.compactMap(\.externalTaskId))
+            for (taskId, projectId) in pendingDidaCompletions {
+                if !activeRemoteIds.contains(taskId) && !result.failedProjectIds.contains(projectId) {
+                    pendingDidaCompletions.removeValue(forKey: taskId)
+                }
+            }
+
             todos = DidaTickTickSyncService.mergeRemoteTasks(
                 result.remoteTodos,
                 into: todos,
-                failedProjectIds: result.failedProjectIds
+                failedProjectIds: result.failedProjectIds,
+                pendingCompletionIds: Set(pendingDidaCompletions.keys)
             )
+            saveStateToDisk()
             lastDidaSyncAt = Date()
             minutesSinceDidaSync = 0
             if result.failedProjectIds.isEmpty {
@@ -1318,6 +1396,8 @@ public final class AuraNotchStore: ObservableObject {
                     )
                 }
             }
+        case .scrollingScreenshot:
+            startScrollingScreenshot()
         case .lockScreen:
             Task.detached(priority: .userInitiated) {
                 let src = "tell application \"System Events\" to keystroke \"q\" using {command down, control down}"
@@ -1414,6 +1494,126 @@ public final class AuraNotchStore: ObservableObject {
             isFloatingAICapsuleVisible.toggle()
         case .cleanMemoryAndDisk:
             performMemoryAndDiskCleanup(manual: true)
+        }
+    }
+
+    public func startScrollingScreenshot() {
+        isPinnedExpanded = false
+        collapseIslandIfNotPinned()
+        if let handler = onStartScrollingScreenshot {
+            handler()
+        } else {
+            triggerLiveNotification(
+                LiveNotificationPayload(
+                    category: .systemStatus,
+                    title: AuraL10n.t("滚动截屏未就绪", en: "Scrolling Screenshot Unavailable"),
+                    subtitle: AuraL10n.t("请在桌面应用模式下使用滚动长截屏", en: "Scrolling screenshot requires the desktop UI controller"),
+                    sfSymbol: "exclamationmark.triangle.fill",
+                    accentHex: "#F59E0B"
+                )
+            )
+        }
+    }
+
+    /// Persists a stitched scrolling screenshot PNG, copies it to the system clipboard,
+    /// adds it to AuraNotch File Shelf for instant drag/AirDrop, and shows a confirmation toast.
+    @discardableResult
+    public func completeScrollingScreenshot(
+        image: CGImage,
+        saveToURL: URL? = nil,
+        frameCount: Int = 1
+    ) -> URL? {
+        guard let pngData = ScrollingScreenshotStitcher.encodePNG(image) else { return nil }
+
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(pngData, forType: .png)
+        lastPasteboardChangeCount = pb.changeCount
+
+        let targetURL: URL
+        if let saveToURL {
+            targetURL = saveToURL
+        } else {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd_HHmmss"
+            let fileName = "AuraNotch_ScrollShot_\(formatter.string(from: Date())).png"
+            targetURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        }
+
+        do {
+            try pngData.write(to: targetURL, options: [.atomic])
+            addFilesToShelf(urls: [targetURL])
+        } catch {
+            // Clipboard copy still succeeded even if disk write failed
+        }
+
+        let dims = "\(image.width)×\(image.height)px"
+        let subtitle: String
+        if saveToURL != nil {
+            subtitle = AuraL10n.t(
+                "\(dims)（\(frameCount) 屏）· 已保存为 \(targetURL.lastPathComponent) 并复制剪贴板",
+                en: "\(dims) (\(frameCount) frames) · Saved to \(targetURL.lastPathComponent) & copied"
+            )
+        } else {
+            subtitle = AuraL10n.t(
+                "\(dims)（\(frameCount) 屏）· 已复制剪贴板并存入流光岛暂存区",
+                en: "\(dims) (\(frameCount) frames) · Copied to clipboard & added to File Shelf"
+            )
+        }
+        triggerLiveNotification(
+            LiveNotificationPayload(
+                category: .systemStatus,
+                title: AuraL10n.t("滚动长截屏已拼接完成", en: "Scrolling Screenshot Ready"),
+                subtitle: subtitle,
+                sfSymbol: "rectangle.expand.vertical",
+                accentHex: "#0EA5E9"
+            )
+        )
+        return targetURL
+    }
+
+    /// Evaluates system memory/disk guard thresholds using edge-triggered hysteresis so users
+    /// with persistently low disk or elevated RAM receive a single alert instead of periodic nags.
+    internal func evaluateResourceGuardThresholds(
+        memoryUsagePercent: Int,
+        diskFreeGB: Double,
+        now: Date = Date()
+    ) {
+        // Re-arm when usage recovers cleanly below hysteresis thresholds
+        if memoryUsagePercent <= 80 {
+            isMemoryGuardAlertArmed = true
+        }
+        if diskFreeGB >= 18.0 {
+            isDiskGuardAlertArmed = true
+        }
+        guard settings.enableResourceGuardAlerts else { return }
+
+        if memoryUsagePercent >= 88 && isMemoryGuardAlertArmed && now.timeIntervalSince(lastMemoryGuardAlertAt) >= 1800 {
+            isMemoryGuardAlertArmed = false
+            lastMemoryGuardAlertAt = now
+            performMemoryAndDiskCleanup(manual: false)
+            triggerLiveNotification(
+                LiveNotificationPayload(
+                    category: .systemStatus,
+                    title: "⚠️ 系统内存占用偏高 (\(memoryUsagePercent)%)",
+                    subtitle: "已自动释放 AuraNotch 自身缓存，建议检查后台高内存应用",
+                    sfSymbol: "memorychip.fill",
+                    accentHex: "#F59E0B"
+                )
+            )
+        } else if diskFreeGB > 0 && diskFreeGB < 15.0 && isDiskGuardAlertArmed && now.timeIntervalSince(lastDiskGuardAlertAt) >= 1800 {
+            isDiskGuardAlertArmed = false
+            lastDiskGuardAlertAt = now
+            performMemoryAndDiskCleanup(manual: false)
+            triggerLiveNotification(
+                LiveNotificationPayload(
+                    category: .systemStatus,
+                    title: "💾 磁盘剩余空间不足 (\(String(format: "%.1f", diskFreeGB)) GB)",
+                    subtitle: "已自动清理 AuraNotch 过期临时归档，建议及时释放磁盘空间",
+                    sfSymbol: "internaldrive.fill",
+                    accentHex: "#EF4444"
+                )
+            )
         }
     }
 
@@ -1684,6 +1884,7 @@ public final class AuraNotchStore: ObservableObject {
 
     public func refreshOpenCodeModels() async {
         guard !isLoadingOpenCodeModels else { return }
+        cachedDetectedOpenCodePath = nil
         isLoadingOpenCodeModels = true
         let customPath = settings.openCode.executablePath
         let models = await aiService.fetchOpenCodeModels(customPath: customPath)
@@ -1736,6 +1937,8 @@ public final class AuraNotchStore: ObservableObject {
 
     public func updateLiveTask(_ task: LiveTaskActivity) {
         liveTaskDismissWorkItem?.cancel()
+        hudDismissWorkItem?.cancel()
+        suspendedDeveloperLiveTask = nil
         activeLiveTask = task
 
         if task.state != .running {
@@ -1756,7 +1959,40 @@ public final class AuraNotchStore: ObservableObject {
     public func dismissLiveTask(id: String? = nil) {
         if let id, activeLiveTask?.id != id { return }
         liveTaskDismissWorkItem?.cancel()
-        activeLiveTask = nil
+        hudDismissWorkItem?.cancel()
+        if let current = activeLiveTask, HardwareHUDMonitor.isHardwareHUDTaskID(current.id) {
+            activeLiveTask = suspendedDeveloperLiveTask
+            suspendedDeveloperLiveTask = nil
+        } else {
+            suspendedDeveloperLiveTask = nil
+            activeLiveTask = nil
+        }
+    }
+
+    /// Presents a transient hardware HUD (volume / brightness) without overwriting or mis-caching
+    /// either itself or an active developer Live Activity task.
+    public func presentHardwareHUD(_ hudTask: LiveTaskActivity, autoDismissAfter seconds: TimeInterval = 1.8) {
+        if let current = activeLiveTask, !HardwareHUDMonitor.isHardwareHUDTaskID(current.id) {
+            suspendedDeveloperLiveTask = current
+        }
+        activeLiveTask = hudTask
+        hudDismissWorkItem?.cancel()
+        let hudId = hudTask.id
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in
+                guard let self, self.activeLiveTask?.id == hudId else { return }
+                let restore = self.suspendedDeveloperLiveTask
+                self.suspendedDeveloperLiveTask = nil
+                self.activeLiveTask = (restore.map { !HardwareHUDMonitor.isHardwareHUDTaskID($0.id) } == true) ? restore : nil
+            }
+        }
+        hudDismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, seconds), execute: work)
+    }
+
+    private func isURLBridgeAuthorized(_ url: URL) -> Bool {
+        guard let expectedToken = urlBridgeToken, !expectedToken.isEmpty else { return true }
+        return NotchURLCommandParser.extractToken(url) == expectedToken
     }
 
     @discardableResult
@@ -1765,6 +2001,7 @@ public final class AuraNotchStore: ObservableObject {
 
         switch command {
         case .notify(let title, let subtitle, let accentHex, let sfSymbol):
+            guard isURLBridgeAuthorized(url) else { return false }
             triggerLiveNotification(
                 LiveNotificationPayload(
                     category: .systemStatus,
@@ -1775,14 +2012,13 @@ public final class AuraNotchStore: ObservableObject {
                 )
             )
         case .progress(let task):
+            guard isURLBridgeAuthorized(url) else { return false }
             updateLiveTask(task)
         case .clearProgress(let id):
+            guard isURLBridgeAuthorized(url) else { return false }
             dismissLiveTask(id: id)
         case .pomodoro(let action, let minutes, let taskTitle):
-            let suppliedToken = NotchURLCommandParser.extractToken(url)
-            if let expectedToken = urlBridgeToken, !expectedToken.isEmpty, suppliedToken != expectedToken {
-                return false
-            }
+            guard isURLBridgeAuthorized(url) else { return false }
             if let minutes {
                 pomodoroConfig.focusMinutes = min(max(minutes, 5), 120)
             }
@@ -2015,35 +2251,12 @@ public final class AuraNotchStore: ObservableObject {
                 systemStatus = newSys
             }
 
-            // System memory & disk threshold guard alerts (30-min cooldown + automatic self-cache trim)
-            if settings.enableResourceGuardAlerts {
-                let now = Date()
-                if newSys.memoryUsagePercent >= 88 && now.timeIntervalSince(lastMemoryGuardAlertAt) >= 1800 {
-                    lastMemoryGuardAlertAt = now
-                    performMemoryAndDiskCleanup(manual: false)
-                    triggerLiveNotification(
-                        LiveNotificationPayload(
-                            category: .systemStatus,
-                            title: "⚠️ 系统内存占用偏高 (\(newSys.memoryUsagePercent)%)",
-                            subtitle: "已自动释放 AuraNotch 自身缓存，建议检查后台高内存应用",
-                            sfSymbol: "memorychip.fill",
-                            accentHex: "#F59E0B"
-                        )
-                    )
-                } else if newSys.diskFreeGB > 0 && newSys.diskFreeGB < 15.0 && now.timeIntervalSince(lastDiskGuardAlertAt) >= 1800 {
-                    lastDiskGuardAlertAt = now
-                    performMemoryAndDiskCleanup(manual: false)
-                    triggerLiveNotification(
-                        LiveNotificationPayload(
-                            category: .systemStatus,
-                            title: "💾 磁盘剩余空间不足 (\(String(format: "%.1f", newSys.diskFreeGB)) GB)",
-                            subtitle: "已自动清理 AuraNotch 过期临时归档，建议及时释放磁盘空间",
-                            sfSymbol: "internaldrive.fill",
-                            accentHex: "#EF4444"
-                        )
-                    )
-                }
-            }
+            // System memory & disk threshold guard alerts (state-edge triggered with hysteresis so persistent low disk never nags repeatedly)
+            evaluateResourceGuardThresholds(
+                memoryUsagePercent: newSys.memoryUsagePercent,
+                diskFreeGB: newSys.diskFreeGB,
+                now: Date()
+            )
         }
 
         // Periodic self memory & expired temp disk cleanup every 6 hours
@@ -2124,21 +2337,7 @@ public final class AuraNotchStore: ObservableObject {
         if settings.enableHardwareHUD {
             hudTickDivisor += 1
             if hudTickDivisor % 2 == 0, let hudTask = hardwareMonitor.pollDeltaHUD() {
-                if let current = activeLiveTask, !current.id.hasPrefix("hw-") {
-                    suspendedDeveloperLiveTask = current
-                }
-                activeLiveTask = hudTask
-                hudDismissWorkItem?.cancel()
-                let hudId = hudTask.id
-                let work = DispatchWorkItem { [weak self] in
-                    Task { @MainActor in
-                        guard let self, self.activeLiveTask?.id == hudId else { return }
-                        self.activeLiveTask = self.suspendedDeveloperLiveTask
-                        self.suspendedDeveloperLiveTask = nil
-                    }
-                }
-                hudDismissWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+                presentHardwareHUD(hudTask)
             }
         }
         let petEnabled = settings.notchPetStyle != .none
@@ -2258,6 +2457,7 @@ public final class AuraNotchStore: ObservableObject {
         var clipboardHistory: [ClipboardHistoryItem]
         var pinnedAppPaths: Set<String>
         var aiMessages: [AIChatMessage]
+        var pendingDidaCompletions: [String: String]
 
         init(
             settings: AuraNotchSettings,
@@ -2268,7 +2468,8 @@ public final class AuraNotchStore: ObservableObject {
             fileShelfItems: [FileShelfItem],
             clipboardHistory: [ClipboardHistoryItem],
             pinnedAppPaths: Set<String>,
-            aiMessages: [AIChatMessage]
+            aiMessages: [AIChatMessage],
+            pendingDidaCompletions: [String: String] = [:]
         ) {
             self.settings = settings
             self.todos = todos
@@ -2279,6 +2480,7 @@ public final class AuraNotchStore: ObservableObject {
             self.clipboardHistory = clipboardHistory
             self.pinnedAppPaths = pinnedAppPaths
             self.aiMessages = aiMessages
+            self.pendingDidaCompletions = pendingDidaCompletions
         }
 
         init(from decoder: Decoder) throws {
@@ -2292,6 +2494,7 @@ public final class AuraNotchStore: ObservableObject {
             self.clipboardHistory = (try? c.decodeIfPresent([ClipboardHistoryItem].self, forKey: .clipboardHistory)) ?? []
             self.pinnedAppPaths = (try? c.decodeIfPresent(Set<String>.self, forKey: .pinnedAppPaths)) ?? []
             self.aiMessages = (try? c.decodeIfPresent([AIChatMessage].self, forKey: .aiMessages)) ?? []
+            self.pendingDidaCompletions = (try? c.decodeIfPresent([String: String].self, forKey: .pendingDidaCompletions)) ?? [:]
         }
     }
 
@@ -2342,7 +2545,8 @@ public final class AuraNotchStore: ObservableObject {
             fileShelfItems: fileShelfItems,
             clipboardHistory: clipboardHistory,
             pinnedAppPaths: pinnedAppPaths,
-            aiMessages: trimmedMessages
+            aiMessages: trimmedMessages,
+            pendingDidaCompletions: pendingDidaCompletions
         )
         let targetURL = storageFileURL
         if asynchronous {
@@ -2395,6 +2599,7 @@ public final class AuraNotchStore: ObservableObject {
             || zip(sanitizedClipboard, bundle.clipboardHistory).contains { $0.text.count != $1.text.count }
         self.clipboardHistory = sanitizedClipboard
         self.pinnedAppPaths = bundle.pinnedAppPaths
+        self.pendingDidaCompletions = bundle.pendingDidaCompletions
         if !bundle.aiMessages.isEmpty {
             self.aiMessages = bundle.aiMessages
         }

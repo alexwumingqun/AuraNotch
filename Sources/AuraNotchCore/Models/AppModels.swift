@@ -321,6 +321,8 @@ public struct ScreenNotchGeometry: Equatable, Sendable {
         leftAuxiliaryWidth: Double?,
         rightAuxiliaryWidth: Double?,
         systemStatusBarThickness: Double,
+        compactWidthOffset: Double = 0,
+        compactHeightOffset: Double = 0,
         userWidthOffset: Double = 0,
         userHeightOffset: Double = 0,
         hideSongTextInCompact: Bool = false,
@@ -341,18 +343,18 @@ public struct ScreenNotchGeometry: Equatable, Sendable {
             } else {
                 self.hardwareNotchWidth = 188
             }
-            // Keep compact bar height tightly bound to the physical notch even when userHeightOffset resizes the expanded panel
-            let compactHeightDelta = min(max(userHeightOffset, -6), 12)
             let lyricsStripExtra: Double = showCenteredLyricsStrip ? 20.0 : 0.0
-            self.compactHeight = max(28, notchBarHeight + compactHeightDelta) + lyricsStripExtra
+            let baseCompactH = notchBarHeight + lyricsStripExtra
+            let minCompactH = showCenteredLyricsStrip ? (notchBarHeight + 12.0) : max(24.0, notchBarHeight - 8.0)
+            let maxCompactH = baseCompactH + 28.0
+            self.compactHeight = min(max(baseCompactH + compactHeightOffset, minCompactH), maxCompactH)
         } else {
-            // External monitor or non-notch Mac: match systemStatusBarThickness so it never pierces below the menu bar
-            // (centered lyrics fit directly in the middle of the top bar with zero extra height)
+            // External monitor or non-notch Mac: match systemStatusBarThickness by default so it never pierces below the menu bar
+            // while allowing explicit user height customization via `compactHeightOffset`.
             let cleanBar = max(24, min(32, systemStatusBarThickness))
             self.menuBarHeight = cleanBar
             self.hardwareNotchWidth = 140
-            let compactHeightDelta = min(max(userHeightOffset, -4), 8)
-            self.compactHeight = max(22, cleanBar + compactHeightDelta)
+            self.compactHeight = min(max(cleanBar + compactHeightOffset, 22.0), 64.0)
         }
 
         let wingWidth: Double
@@ -364,8 +366,8 @@ public struct ScreenNotchGeometry: Equatable, Sendable {
         } else {
             wingWidth = 86
         }
-        let minCompactW = max(200.0, self.hardwareNotchWidth + 44.0)
-        let rawCompactW = self.hardwareNotchWidth + (wingWidth * 2) + userWidthOffset
+        let minCompactW = max(200.0, self.hardwareNotchWidth + 32.0)
+        let rawCompactW = self.hardwareNotchWidth + (wingWidth * 2) + compactWidthOffset
         self.compactWidth = min(max(rawCompactW, minCompactW), screenWidth - 80)
 
         let rawExpandedW = 640.0 + userWidthOffset

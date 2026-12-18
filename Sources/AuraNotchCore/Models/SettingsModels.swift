@@ -178,6 +178,7 @@ public struct QuickActionShortcut: Identifiable, Codable, Equatable, Sendable {
     public enum ActionKind: String, Codable, Sendable {
         case toggleDarkMode
         case interactiveScreenshot
+        case scrollingScreenshot
         case lockScreen
         case cleanClipboard
         case toggleDesktopIcons
@@ -219,6 +220,14 @@ public struct QuickActionShortcut: Identifiable, Codable, Equatable, Sendable {
             sfSymbol: "viewfinder.rectangular",
             accentHex: "#38BDF8",
             actionKind: .interactiveScreenshot
+        ),
+        QuickActionShortcut(
+            id: "scrolling_screenshot",
+            title: "滚动长截屏",
+            subtitle: "框选区域后滚动自动无缝拼接长图",
+            sfSymbol: "rectangle.expand.vertical",
+            accentHex: "#0EA5E9",
+            actionKind: .scrollingScreenshot
         ),
         QuickActionShortcut(
             id: "ai_capsule",
@@ -277,7 +286,13 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
 
     // Geometry, Display & Responsiveness
     public var selectedScreenIndex: Int
+    /// Collapsed (compact) island horizontal width offset in points.
+    public var compactWidthOffset: Double
+    /// Collapsed (compact) island vertical height offset in points.
+    public var compactHeightOffset: Double
+    /// Expanded island horizontal width offset in points.
     public var widthOffset: Double
+    /// Expanded island vertical height offset in points.
     public var heightOffset: Double
     public var collapseDebounceMs: Int
     public var expandOnHover: Bool
@@ -342,6 +357,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         showPinButtonInNotch: Bool = true,
         hideInFullscreenApps: Bool = false,
         selectedScreenIndex: Int = 0,
+        compactWidthOffset: Double = 0,
+        compactHeightOffset: Double = 0,
         widthOffset: Double = 0,
         heightOffset: Double = 0,
         collapseDebounceMs: Int = 150,
@@ -394,6 +411,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.showPinButtonInNotch = showPinButtonInNotch
         self.hideInFullscreenApps = hideInFullscreenApps
         self.selectedScreenIndex = max(0, selectedScreenIndex)
+        self.compactWidthOffset = compactWidthOffset
+        self.compactHeightOffset = compactHeightOffset
         self.widthOffset = widthOffset
         self.heightOffset = heightOffset
         self.collapseDebounceMs = collapseDebounceMs
@@ -440,7 +459,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case morphology, materialStyle, leftBadgeStyle, rightWingMode, customSymbolName, notchPetStyle
         case showPullCordAnimation, showPinButtonInNotch, hideInFullscreenApps
-        case selectedScreenIndex, widthOffset, heightOffset, collapseDebounceMs, expandOnHover, nonActivatingHoverMode
+        case selectedScreenIndex, compactWidthOffset, compactHeightOffset, widthOffset, heightOffset, collapseDebounceMs, expandOnHover, nonActivatingHoverMode
         case enabledCockpitWidgets, adaptiveStretchWidgets
         case scratchpadText, scratchpadColorTheme, scratchpadFontSize
         case showSongTitleInCompact, showLyricsInCompact, enableBottomLeftLyricDanmaku, preferredMusicSource, customLyricsLRC
@@ -466,6 +485,10 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.selectedScreenIndex = max(0, (try? c.decodeIfPresent(Int.self, forKey: .selectedScreenIndex)) ?? d.selectedScreenIndex)
         self.widthOffset = min(max((try? c.decodeIfPresent(Double.self, forKey: .widthOffset)) ?? d.widthOffset, -300), 300)
         self.heightOffset = min(max((try? c.decodeIfPresent(Double.self, forKey: .heightOffset)) ?? d.heightOffset, -160), 260)
+        // Migrate legacy configs seamlessly: if `compactWidthOffset` was not persisted yet, inherit previous `widthOffset` clamped to compact bounds
+        let decodedCompactW = (try? c.decodeIfPresent(Double.self, forKey: .compactWidthOffset)) ?? self.widthOffset
+        self.compactWidthOffset = min(max(decodedCompactW, -160), 240)
+        self.compactHeightOffset = min(max((try? c.decodeIfPresent(Double.self, forKey: .compactHeightOffset)) ?? d.compactHeightOffset, -18), 40)
         self.collapseDebounceMs = min(max((try? c.decodeIfPresent(Int.self, forKey: .collapseDebounceMs)) ?? d.collapseDebounceMs, 50), 2000)
         self.expandOnHover = (try? c.decodeIfPresent(Bool.self, forKey: .expandOnHover)) ?? d.expandOnHover
         self.nonActivatingHoverMode = (try? c.decodeIfPresent(Bool.self, forKey: .nonActivatingHoverMode)) ?? d.nonActivatingHoverMode
@@ -526,6 +549,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         try c.encode(showPinButtonInNotch, forKey: .showPinButtonInNotch)
         try c.encode(hideInFullscreenApps, forKey: .hideInFullscreenApps)
         try c.encode(selectedScreenIndex, forKey: .selectedScreenIndex)
+        try c.encode(compactWidthOffset, forKey: .compactWidthOffset)
+        try c.encode(compactHeightOffset, forKey: .compactHeightOffset)
         try c.encode(widthOffset, forKey: .widthOffset)
         try c.encode(heightOffset, forKey: .heightOffset)
         try c.encode(collapseDebounceMs, forKey: .collapseDebounceMs)

@@ -87,6 +87,8 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>AuraNotch 需要读取系统日历中的企业微信/会议日程，以在刘海区域展示下一场会议倒计时与一键入会。</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>AuraNotch 需要监听蓝牙设备连接状态，以在连接 AirPods 或键鼠时展示灵动岛弹窗。</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>AuraNotch 需要屏幕录制权限以在您框选区域后实时捕获并无缝拼接滚动长截屏。</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

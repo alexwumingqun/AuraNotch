@@ -369,22 +369,52 @@ public struct StudioMainWindowView: View {
 
                     Divider().opacity(0.2)
 
+                    Text(AuraL10n.t("收起态尺寸（顶部常驻条）", en: "Collapsed Bar Size"))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+
                     HStack {
-                        Text("灵动岛宽度补偿 (\(Int(store.settings.widthOffset)) pt)")
+                        Text(AuraL10n.t("收起态宽度补偿 (\(Int(store.settings.compactWidthOffset)) pt)", en: "Collapsed Width (\(Int(store.settings.compactWidthOffset)) pt)"))
                             .font(.system(size: 12))
-                        Slider(value: $store.settings.widthOffset, in: -160...160, step: 4)
+                            .frame(width: 170, alignment: .leading)
+                        Slider(value: $store.settings.compactWidthOffset, in: -120...160, step: 4)
                     }
 
                     HStack {
-                        Text("展开态高度补偿 (\(Int(store.settings.heightOffset)) pt)")
+                        Text(AuraL10n.t("收起态高度补偿 (\(Int(store.settings.compactHeightOffset)) pt)", en: "Collapsed Height (\(Int(store.settings.compactHeightOffset)) pt)"))
                             .font(.system(size: 12))
-                        Slider(value: $store.settings.heightOffset, in: -90...120, step: 4)
+                            .frame(width: 170, alignment: .leading)
+                        Slider(value: $store.settings.compactHeightOffset, in: -14...28, step: 2)
                     }
 
-                    if store.settings.widthOffset != 0 || store.settings.heightOffset != 0 {
+                    Text(AuraL10n.t("展开态尺寸（悬停 / 点击展开面板）", en: "Expanded Panel Size"))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+
+                    HStack {
+                        Text(AuraL10n.t("展开态宽度补偿 (\(Int(store.settings.widthOffset)) pt)", en: "Expanded Width (\(Int(store.settings.widthOffset)) pt)"))
+                            .font(.system(size: 12))
+                            .frame(width: 170, alignment: .leading)
+                        Slider(value: $store.settings.widthOffset, in: -140...220, step: 4)
+                    }
+
+                    HStack {
+                        Text(AuraL10n.t("展开态高度补偿 (\(Int(store.settings.heightOffset)) pt)", en: "Expanded Height (\(Int(store.settings.heightOffset)) pt)"))
+                            .font(.system(size: 12))
+                            .frame(width: 170, alignment: .leading)
+                        Slider(value: $store.settings.heightOffset, in: -90...140, step: 4)
+                    }
+
+                    if store.settings.compactWidthOffset != 0
+                        || store.settings.compactHeightOffset != 0
+                        || store.settings.widthOffset != 0
+                        || store.settings.heightOffset != 0 {
                         HStack {
                             Spacer()
-                            Button("重置尺寸补偿") {
+                            Button(AuraL10n.t("一键重置全部尺寸", en: "Reset All Sizes")) {
+                                store.settings.compactWidthOffset = 0
+                                store.settings.compactHeightOffset = 0
                                 store.settings.widthOffset = 0
                                 store.settings.heightOffset = 0
                             }

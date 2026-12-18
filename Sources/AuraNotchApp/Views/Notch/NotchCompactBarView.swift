@@ -60,7 +60,7 @@ public struct NotchCompactBarView: View {
                     .padding(.leading, 6)
                     .padding(.trailing, 14)
                 }
-                .frame(height: CGFloat(geometry.menuBarHeight))
+                .frame(height: min(CGFloat(geometry.menuBarHeight), CGFloat(geometry.compactHeight)))
 
                 if allowBottomLyricsStrip, let lyric = centeredLyricText {
                     HStack(spacing: 5) {

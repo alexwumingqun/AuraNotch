@@ -59,6 +59,8 @@ public final class NotchWindowController {
         let isExpanded: Bool
         let hasAlert: Bool
         let selectedScreenIndex: Int
+        let compactWidthOffset: Double
+        let compactHeightOffset: Double
         let widthOffset: Double
         let heightOffset: Double
         let showSongTitleInCompact: Bool
@@ -113,6 +115,8 @@ public final class NotchWindowController {
             leftAuxiliaryWidth: leftAux,
             rightAuxiliaryWidth: rightAux,
             systemStatusBarThickness: statusThickness,
+            compactWidthOffset: store.settings.compactWidthOffset,
+            compactHeightOffset: store.settings.compactHeightOffset,
             userWidthOffset: store.settings.widthOffset,
             userHeightOffset: store.settings.heightOffset,
             hideSongTextInCompact: hideSong,
@@ -166,6 +170,8 @@ public final class NotchWindowController {
                 isExpanded: isExpanded,
                 hasAlert: liveAlert != nil || liveTask != nil,
                 selectedScreenIndex: settings.selectedScreenIndex,
+                compactWidthOffset: settings.compactWidthOffset,
+                compactHeightOffset: settings.compactHeightOffset,
                 widthOffset: settings.widthOffset,
                 heightOffset: settings.heightOffset,
                 showSongTitleInCompact: settings.showSongTitleInCompact,

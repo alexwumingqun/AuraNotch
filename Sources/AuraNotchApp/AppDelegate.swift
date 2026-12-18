@@ -8,6 +8,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var notchController: NotchWindowController?
     private var aiCapsuleController: FloatingAICapsuleController?
     private var danmakuController: LyricDanmakuController?
+    private var scrollingScreenshotController: ScrollingScreenshotController?
     private var studioWindow: NSWindow?
     private var statusItem: NSStatusItem?
 
@@ -39,6 +40,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         aiCapsuleController = FloatingAICapsuleController(store: store)
         danmakuController = LyricDanmakuController(store: store)
+        scrollingScreenshotController = ScrollingScreenshotController(store: store)
+        store.onStartScrollingScreenshot = { [weak self] in
+            self?.scrollingScreenshotController?.start()
+        }
 
         setupMenuBarStatusItem()
         openStudioWindow()
@@ -71,6 +76,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        scrollingScreenshotController?.cancel()
         store.flushStateToDisk()
     }
 
@@ -183,6 +189,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         aiItem.target = self
         menu.addItem(aiItem)
 
+        let scrollShotItem = NSMenuItem(title: AuraL10n.t("滚动长截屏…", en: "Scrolling Screenshot…"), action: #selector(startScrollingScreenshotMenuAction), keyEquivalent: "")
+        scrollShotItem.target = self
+        menu.addItem(scrollShotItem)
+
         menu.addItem(.separator())
 
         let studioItem = NSMenuItem(title: AuraL10n.t("打开 AuraNotch · 流光岛主控制台…", en: "Open AuraNotch Studio…"), action: #selector(openStudioMenuAction), keyEquivalent: ",")
@@ -226,6 +236,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     @objc private func toggleAICapsuleMenuAction() {
         store.isFloatingAICapsuleVisible.toggle()
+    }
+
+    @objc private func startScrollingScreenshotMenuAction() {
+        store.startScrollingScreenshot()
     }
 
     @objc private func openStudioMenuAction() {
